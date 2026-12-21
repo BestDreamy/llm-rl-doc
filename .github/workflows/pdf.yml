@@ -1,0 +1,27 @@
+name: Release PDF
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 要发布的 tag（需已推送），例如 v0.1.0
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    container: texlive/texlive:latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+      - run: apt-get update && apt-get install -y --no-install-recommends make fonts-noto-cjk fonts-noto-cjk-extra
+      - run: make JOBS=$(nproc)
+      - run: cp 讲义.pdf llm-rl-notes.pdf
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag }}
+          files: llm-rl-notes.pdf

@@ -1,0 +1,701 @@
+#!/usr/bin/env python3
+"""为 gitbook/assets/*.svg 生成全书 27 幅矢量配图（免 XeLaTeX / pdf2svg）。"""
+import math
+from pathlib import Path
+from xml.sax.saxutils import escape
+
+OUT_DIR = Path(__file__).resolve().parent.parent / "gitbook" / "assets"
+
+FONT = '"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif'
+MONO = '"Consolas", "Noto Sans Mono CJK SC", monospace'
+
+C_BLUE_BG, C_BLUE_BD = "#eef4ff", "#2563eb"
+C_GREEN_BG, C_GREEN_BD = "#ecfdf5", "#16a34a"
+C_ORANGE_BG, C_ORANGE_BD = "#fff7ed", "#ea580c"
+C_RED_BG, C_RED_BD = "#fef2f2", "#dc2626"
+C_PURPLE_BG, C_PURPLE_BD = "#f5f3ff", "#7c3aed"
+C_GRAY_BG, C_GRAY_BD = "#f3f4f6", "#4b5563"
+C_TEAL_BG, C_TEAL_BD = "#f0fdfa", "#0d9488"
+C_YELLOW_BG, C_YELLOW_BD = "#fefce8", "#ca8a04"
+
+
+class SvgCanvas:
+    def __init__(self, w: int, h: int, title: str = ""):
+        self.w, self.h = w, h
+        self.elems = []
+        if title:
+            self.elems.append(f"<title>{escape(title)}</title>")
+        self.elems.append(f'<rect width="{w}" height="{h}" fill="#ffffff" rx="6"/>')
+
+    def box(self, x, y, w, h, lines, fill=C_GRAY_BG, stroke=C_GRAY_BD, title_bold=True, fs=13, rx=8):
+        self.elems.append(
+            f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="{rx}" '
+            f'fill="{fill}" stroke="{stroke}" stroke-width="1.6"/>'
+        )
+        lh = fs + 6
+        total_h = len(lines) * lh
+        start_y = y + (h - total_h) / 2 + fs
+        cx = x + w / 2
+        for i, line in enumerate(lines):
+            fw = "700" if (i == 0 and title_bold) else "400"
+            self.elems.append(
+                f'<text x="{cx}" y="{start_y + i*lh:.1f}" text-anchor="middle" '
+                f'font-family={FONT!r} font-size="{fs}" font-weight="{fw}" fill="#111827">{escape(line)}</text>'
+            )
+
+    def left_box(self, x, y, w, h, lines, fill=C_GRAY_BG, stroke=C_GRAY_BD, fs=12.5, rx=8):
+        self.elems.append(
+            f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="{rx}" '
+            f'fill="{fill}" stroke="{stroke}" stroke-width="1.6"/>'
+        )
+        lh = fs + 6
+        total_h = len(lines) * lh
+        start_y = y + max(20, (h - total_h) / 2 + fs)
+        for i, line in enumerate(lines):
+            fw = "700" if i == 0 else "400"
+            self.elems.append(
+                f'<text x="{x + 14}" y="{start_y + i*lh:.1f}" text-anchor="start" '
+                f'font-family={FONT!r} font-size="{fs}" font-weight="{fw}" fill="#1f2937">{escape(line)}</text>'
+            )
+
+    def text(self, x, y, s, anchor="middle", fs=13, bold=False, color="#111827", rotate=0):
+        fw = "700" if bold else "400"
+        tr = f' transform="rotate({rotate} {x} {y})"' if rotate else ""
+        self.elems.append(
+            f'<text x="{x}" y="{y}" text-anchor="{anchor}" font-family={FONT!r} '
+            f'font-size="{fs}" font-weight="{fw}" fill="{color}"{tr}>{escape(s)}</text>'
+        )
+
+    def arrow(self, x1, y1, x2, y2, color="#374151", dashed=False, w=1.8):
+        dash = ' stroke-dasharray="6 4"' if dashed else ""
+        self.elems.append(
+            f'<line x1="{x1}" y1="{y1}" x2="{x2}" y2="{y2}" stroke="{color}" '
+            f'stroke-width="{w}"{dash} marker-end="url(#arr)"/>'
+        )
+
+    def poly_arrow(self, pts, color="#374151", dashed=False, w=1.8):
+        p = " ".join(f"{x:.1f},{y:.1f}" for x, y in pts)
+        dash = ' stroke-dasharray="6 4"' if dashed else ""
+        self.elems.append(
+            f'<polyline points="{p}" fill="none" stroke="{color}" '
+            f'stroke-width="{w}"{dash} marker-end="url(#arr)"/>'
+        )
+
+    def line(self, x1, y1, x2, y2, color="#d1d5db", dashed=False, w=1.2):
+        dash = ' stroke-dasharray="4 4"' if dashed else ""
+        self.elems.append(
+            f'<line x1="{x1}" y1="{y1}" x2="{x2}" y2="{y2}" stroke="{color}" stroke-width="{w}"{dash}/>'
+        )
+
+    def curve(self, pts, color="#2563eb", w=2.5, dashed=False, fill=None):
+        p = " ".join(f"{x:.1f},{y:.1f}" for x, y in pts)
+        dash = ' stroke-dasharray="6 4"' if dashed else ""
+        fl = fill if fill else "none"
+        self.elems.append(
+            f'<polyline points="{p}" fill="{fl}" stroke="{color}" stroke-width="{w}"{dash}/>'
+        )
+
+    def save(self, name: str):
+        defs = (
+            '<defs>'
+            '<marker id="arr" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">'
+            '<path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#374151"/>'
+            '</marker>'
+            '</defs>'
+        )
+        svg = (
+            f'<svg xmlns="http://www.w3.org/2000/svg" width="{self.w}" height="{self.h}" '
+            f'viewBox="0 0 {self.w} {self.h}">\n{defs}\n'
+            + "\n".join(self.elems)
+            + "\n</svg>\n"
+        )
+        (OUT_DIR / name).write_text(svg, encoding="utf-8")
+
+
+def _gauss(x, mu, sig):
+    return math.exp(-0.5 * ((x - mu) / sig) ** 2) / (sig * math.sqrt(2 * math.pi))
+
+
+def _bimodal(x):
+    return 0.55 * _gauss(x, -1.8, 0.55) + 0.45 * _gauss(x, 1.8, 0.55)
+
+
+def build_all():
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+
+    # 1. s0-01-math-pg-1.svg : Forward KL vs Reverse KL
+    c = SvgCanvas(820, 340, "Forward KL vs Reverse KL")
+    for idx, (ox, title, curve_fn, col, note) in enumerate([
+        (55, "Forward KL: D_KL(p || q)  [Mode-Covering]", lambda x: _gauss(x, 0, 1.95), C_BLUE_BD, "q(x) 覆盖双峰但波谷处产生幻觉质量"),
+        (445, "Reverse KL: D_KL(q || p)  [Mode-Seeking]", lambda x: _gauss(x, -1.8, 0.58), C_GREEN_BD, "q(x) 锁定主峰，抑制双峰间低概率胡说"),
+    ]):
+        pw, ph = 320, 190
+        c.text(ox + pw / 2, 28, title, fs=14, bold=True)
+        # axes
+        c.line(ox, 245, ox + pw, 245, "#374151", w=1.4)
+        c.line(ox, 55, ox, 245, "#374151", w=1.4)
+        xs = [-4 + 8 * i / 100 for i in range(101)]
+        p_pts = [(ox + (x + 4) / 8 * pw, 245 - _bimodal(x) / 0.48 * ph) for x in xs]
+        q_pts = [(ox + (x + 4) / 8 * pw, 245 - curve_fn(x) / 0.48 * ph) for x in xs]
+        c.curve(p_pts, "#374151", w=2.2, dashed=True)
+        c.curve(q_pts, col, w=2.8)
+        c.line(ox + 20, 74, ox + 52, 74, "#374151", dashed=True, w=2)
+        c.text(ox + 58, 78, "真实 p(x)", anchor="start", fs=11)
+        c.line(ox + 150, 74, ox + 182, 74, col, w=2.6)
+        c.text(ox + 188, 78, "拟合 q_theta(x)", anchor="start", fs=11, color=col)
+        c.box(ox + 5, 265, pw - 10, 46, [note], fill=C_GRAY_BG, stroke=col, title_bold=False, fs=12)
+    c.save("s0-01-math-pg-1.svg")
+
+    # 2. s0-01-math-pg-2.svg : Rejection Sampling vs Importance Sampling
+    c = SvgCanvas(820, 310, "Rejection Sampling vs Importance Sampling")
+    c.text(410, 28, "Monte Carlo 分布纠偏两条路径：拒绝采样 (RS) vs 重要性采样 (IS)", fs=14, bold=True)
+    # Top row: RS
+    c.box(30, 58, 175, 68, ["目标 vs 行为分布", "采样自 pi_old(y|x)"], fill=C_GRAY_BG, stroke=C_GRAY_BD, fs=12)
+    c.box(255, 58, 195, 68, ["Rejection Sampling / RFT", "仅保留 Reward=1 优胜轨"], fill=C_ORANGE_BG, stroke=C_ORANGE_BD, fs=12)
+    c.box(500, 58, 285, 68, ["高方差/低样本效率：", "丢弃全部负例，难题接受率趋近 0"], fill=C_RED_BG, stroke=C_RED_BD, fs=12)
+    c.arrow(205, 92, 255, 92)
+    c.arrow(450, 92, 500, 92)
+    # Bottom row: IS
+    c.box(30, 178, 175, 76, ["全量样本保留", "正负例均留存进入批次"], fill=C_GRAY_BG, stroke=C_GRAY_BD, fs=12)
+    c.box(255, 178, 195, 76, ["Importance Sampling", "乘以比率 rho = pi_new/pi_old"], fill=C_BLUE_BG, stroke=C_BLUE_BD, fs=12)
+    c.box(500, 178, 285, 76, ["序列级连乘方差爆炸 ->", "RL 采用逐 Token PPO Clip / GSPO 平滑"], fill=C_GREEN_BG, stroke=C_GREEN_BD, fs=12)
+    c.arrow(205, 216, 255, 216)
+    c.arrow(450, 216, 500, 216)
+    c.save("s0-01-math-pg-2.svg")
+
+    # 3. s0-01-math-pg-3.svg : Pure Critic vs Actor-Critic vs Critic-Free
+    c = SvgCanvas(820, 300, "Pure Critic vs Actor-Critic vs Critic-Free")
+    c.box(25, 42, 235, 215, [
+        "1. 纯 Critic (Q-Learning)", "",
+        "动作选取：argmax_a Q(s, a)",
+        "离散词表 |V| > 150,000",
+        "高维长程自回归下 Q 极大化不可解",
+        "结论：LLM 生产中不可行 [X]"
+    ], fill=C_RED_BG, stroke=C_RED_BD, fs=12)
+    c.box(292, 42, 235, 215, [
+        "2. Actor-Critic (PPO)", "",
+        "Actor pi_theta 直接自回归采样",
+        "Critic V_phi 输出 GAE 低方差基线",
+        "代价：+16*Psi Critic 显存开销",
+        "及早期冷启动偏置 [通用基石]"
+    ], fill=C_BLUE_BG, stroke=C_BLUE_BD, fs=12)
+    c.box(560, 42, 235, 215, [
+        "3. Critic-Free (GRPO)", "",
+        "移除 Critic，省去约 50% 显存",
+        "同组 G 次采样组内均值做基线",
+        "A_i = (R_i - mean) / std",
+        "成为 RLVR 长推理主流 [V]"
+    ], fill=C_GREEN_BG, stroke=C_GREEN_BD, fs=12)
+    c.arrow(260, 150, 292, 150)
+    c.arrow(527, 150, 560, 150)
+    c.save("s0-01-math-pg-3.svg")
+
+    # 4. s0-02-reward-exploration-1.svg : Five RL Scenario Reward Taxonomy
+    c = SvgCanvas(820, 330, "Reward Design Taxonomy")
+    c.box(24, 128, 170, 74, ["LLM & Agentic", "Reward 体系设计"], fill=C_GRAY_BG, stroke=C_GRAY_BD, fs=13)
+    items = [
+        (260, 20, "1. 数学/代码 RLVR：确定性规则匹配、单测沙盒 + 门控格式惩罚", C_BLUE_BG, C_BLUE_BD),
+        (260, 82, "2. 开放写作/对话：Scalar RM + Rubric 清单自评判 + KL 防黑客", C_GREEN_BG, C_GREEN_BD),
+        (260, 144, "3. 过程监督 PRM：步骤级正确率打分（谨防按步拆刷分）", C_ORANGE_BG, C_ORANGE_BD),
+        (260, 206, "4. 长思考约束：Length Penalty / DAPO 软过长塑形 + 语言一致性", C_PURPLE_BG, C_PURPLE_BD),
+        (260, 268, "5. Agentic 多轮环境：终局态检验 + PBRS 势能过程奖 + 非法工具罚", C_TEAL_BG, C_TEAL_BD),
+    ]
+    for x, y, txt, bg, bd in items:
+        c.left_box(x, y, 535, 48, [txt], fill=bg, stroke=bd, fs=12)
+        c.arrow(194, 165, x, y + 24)
+    c.save("s0-02-reward-exploration-1.svg")
+
+    # 5. s0-02-reward-exploration-2.svg : Training vs Test-time Exploration pass@k
+    c = SvgCanvas(780, 340, "Training vs Test-Time Exploration")
+    c.text(390, 28, "训练期强化（锐化）vs 测试期扩展（Pass@k 采样预算）", fs=14, bold=True)
+    ox, oy, pw, ph = 85, 275, 620, 215
+    c.line(ox, oy, ox + pw, oy, "#374151", w=1.5)
+    c.line(ox, oy - ph, ox, oy, "#374151", w=1.5)
+    ks = [1, 2, 4, 8, 16, 32, 64, 128, 256]
+    xs_pos = [ox + i / (len(ks) - 1) * pw for i in range(len(ks))]
+    for x, k in zip(xs_pos, ks):
+        c.line(x, oy, x, oy + 5, "#374151", w=1)
+        c.text(x, oy + 20, str(k), fs=11)
+    c.text(ox + pw / 2, oy + 44, "测试期采样预算 k (pass@k)", fs=12, bold=True)
+    c.text(35, oy - ph / 2, "Pass@k 准确率 (%)", fs=12, bold=True, rotate=-90)
+    base_y = [18, 28, 39, 51, 63, 73, 81, 86, 89]
+    sharpen_y = [55, 63, 69, 73, 76, 78, 79.5, 80.5, 81.2]
+    prorl_y = [66, 74, 80, 85, 89, 92, 94, 95.5, 96.5]
+    for vals, col, dash in [(base_y, "#4b5563", True), (sharpen_y, C_RED_BD, False), (prorl_y, C_BLUE_BD, False)]:
+        pts = [(x, oy - v / 100 * ph) for x, v in zip(xs_pos, vals)]
+        c.curve(pts, col, w=2.6, dashed=dash)
+    c.box(435, 195, 260, 72, [
+        "虚灰：Base (大 k 覆盖广但 k=1 低)",
+        "红线：过度锐化 RLVR (k=1 高, 大 k 受限)",
+        "蓝线：高熵探索 + ProRL (全尺度胜出)"
+    ], fill=C_GRAY_BG, stroke="#9ca3af", title_bold=False, fs=11)
+    c.save("s0-02-reward-exploration-2.svg")
+
+    # 6. s1-01-dpo-opd-1.svg : DPO Hacking & Fixes
+    c = SvgCanvas(820, 320, "DPO Implicit Reward & Hacking")
+    c.box(25, 115, 215, 90, ["DPO 隐式奖励定义", "r = beta log(pi_theta/pi_ref)", "驱动 Bradley-Terry 排序"], fill=C_BLUE_BG, stroke=C_BLUE_BD, fs=12)
+    hacking = [
+        (295, 25, "1. 似然同步坍塌 (Likelihood Displacement)：y_w 与 y_l 概率双双暴跌", "-> 对策：NLL 正则项 + SimPO / IPO", C_RED_BG, C_RED_BD),
+        (295, 122, "2. 长度偏置刷分 (Length Hacking)：盲目拉长废话迎合 BT 偏好", "-> 对策：SimPO 长度归一化 + SimKO / 长度惩罚", C_ORANGE_BG, C_ORANGE_BD),
+        (295, 219, "3. 离线分布漂移 OOD：无法修正自身新犯的错误", "-> 对策：Iterative Online DPO + 在线蒸馏 OPD", C_PURPLE_BG, C_PURPLE_BD),
+    ]
+    for x, y, t1, t2, bg, bd in hacking:
+        c.left_box(x, y, 495, 72, [t1, t2], fill=bg, stroke=bd, fs=12)
+        c.arrow(240, 160, x, y + 36)
+    c.save("s1-01-dpo-opd-1.svg")
+
+    # 7. s1-01-dpo-opd-2.svg : SFT vs RL vs OPD
+    c = SvgCanvas(820, 300, "SFT vs RL vs OPD")
+    c.box(25, 35, 240, 225, [
+        "1. 离线 SFT", "",
+        "采样源：外部静态数据 (Off-Policy)",
+        "反馈粒度：Token 级 CE",
+        "瓶颈：Exposure Bias",
+        "一旦跑偏立刻步步错 [被动背诵]"
+    ], fill=C_GRAY_BG, stroke=C_GRAY_BD, fs=12)
+    c.box(290, 35, 240, 225, [
+        "2. 传统 RL (GRPO / PPO)", "",
+        "采样源：学生自己 (On-Policy)",
+        "反馈粒度：极度稀疏的终局标量",
+        "1000 Token 仅换 1 个 0/1 分数",
+        "信噪比极低、样本开销极大"
+    ], fill=C_ORANGE_BG, stroke=C_ORANGE_BD, fs=12)
+    c.box(555, 35, 240, 225, [
+        "3. 在线蒸馏 OPD (黄金交叉)", "",
+        "采样源：学生自己 (On-Policy)",
+        "反馈粒度：强教师逐 Token 密集指导",
+        "精确给出每步 KL 错位方向",
+        "零稀疏奖励悬崖 + 最高效率 [V]"
+    ], fill=C_GREEN_BG, stroke=C_GREEN_BD, fs=12)
+    c.save("s1-01-dpo-opd-2.svg")
+
+    # 8. s2-01-ppo-grpo-1.svg : PPO 4-quadrant min clipping
+    c = SvgCanvas(820, 330, "PPO Clip 4-Quadrant Behavior")
+    c.text(410, 26, "PPO 为什么取 min：四象限非对称放行与抑制机制 (epsilon = 0.2)", fs=14, bold=True)
+    # Left plot A > 0
+    for ox, title, pos_adv in [(65, "正优势动作 A > 0 (好答案)", True), (445, "负优势动作 A < 0 (坏答案)", False)]:
+        pw, ph = 310, 190
+        c.text(ox + pw / 2, 54, title, fs=13, bold=True)
+        c.line(ox, 165, ox + pw, 165, "#6b7280", w=1.2)
+        c.line(ox, 70, ox, 260, "#374151", w=1.4)
+        # r in [0.5, 1.5]
+        def px(r): return ox + (r - 0.4) / 1.2 * pw
+        def py(v): return 165 - v * 58
+        pts = []
+        for i in range(121):
+            r = 0.4 + 1.2 * i / 120
+            if pos_adv:
+                val = min(r, 1.2)
+            else:
+                val = min(-r, -max(r, 0.8))  # i.e. -max(r, 0.8) = -r if r>=0.8 else -0.8... WAIT: PPO is min(r*A, clip(r)*A)
+                # for A = -1: r*(-1) vs clip(r,0.8,1.2)*(-1) => when r < 0.8, min(-r, -0.8) = -r (UNCLIPPED! keep gradient!); when r > 1.2, min(-r, -1.2) = -r (keep pulling back!); wait: between 0.8 and 1.2, min=-r; when r>1.2, clip(r)=1.2 -> -1.2 vs -r -> min(-r, -1.2) = -r!! wait when r<0.8, clip(r)=0.8 -> -0.8 vs -r -> min(-r, -0.8) = -0.8 (CLIPPED!). Let's match exact min(r*(-1), clip(r)*(-1))!
+                val = min(-r, -max(0.8, min(1.2, r)))
+            pts.append((px(r), py(val)))
+        c.line(px(0.8), 75, px(0.8), 255, "#9ca3af", dashed=True, w=1.2)
+        c.line(px(1.2), 75, px(1.2), 255, "#9ca3af", dashed=True, w=1.2)
+        c.text(px(0.8), 270, "0.8", fs=11)
+        c.text(px(1.2), 270, "1.2", fs=11)
+        c.text(px(1.0), 270, "r=1.0", fs=11)
+        c.curve(pts, C_BLUE_BD if pos_adv else C_RED_BD, w=2.8)
+        msg = "r>1.2 上界锁死(梯度=0)；r<0.8 不锁死方便回捞" if pos_adv else "r<0.8 下界锁死(防猛踩)；r>1.2 不锁死继续罚"
+        c.text(ox + pw / 2, 298, msg, fs=11.5, bold=True, color="#1f2937")
+    c.save("s2-01-ppo-grpo-1.svg")
+
+    # 9. s2-01-ppo-grpo-2.svg : PPO vs GRPO Architecture
+    c = SvgCanvas(820, 310, "PPO vs GRPO")
+    c.left_box(25, 30, 370, 245, [
+        "PPO (四角色重资产协同)", "",
+        "• Actor (16*Psi) + Reference (2*Psi)",
+        "• Reward Model (2*Psi) + Critic (16*Psi)",
+        "• 总静态显存倍率：约 36*Psi ~ 38*Psi",
+        "• 逐 Token GAE：低方差但 Critic 训练昂贵",
+        "• 长 CoT 稀疏奖励下 Critic 价值估算易崩溃"
+    ], fill=C_ORANGE_BG, stroke=C_ORANGE_BD, fs=12)
+    c.left_box(425, 30, 370, 245, [
+        "GRPO (Critic-Free 组内相对评估)", "",
+        "• 彻底移除 Critic (-16*Psi) & 规则代替 RM (-2*Psi)",
+        "• 同组采样 G=8~64 条完整回答计算组相对优势",
+        "• 静态显存锐降至 18*Psi (去 KL 后仅 16*Psi)",
+        "• 天然契合可验证数学/代码/沙盒任务",
+        "• 算力重点从 Critic 反向释放给更大并发 Rollout"
+    ], fill=C_GREEN_BG, stroke=C_GREEN_BD, fs=12)
+    c.save("s2-01-ppo-grpo-2.svg")
+
+    # 10. s2-02-grpo-variants-1.svg : 8 Post-GRPO Variants Map
+    c = SvgCanvas(820, 320, "Post-GRPO Evolution Map")
+    c.box(25, 120, 165, 80, ["GRPO 基线", "(暴露四大结构缺陷)"], fill=C_GRAY_BG, stroke=C_GRAY_BD, fs=13)
+    axes = [
+        (255, 18, "1. 消除长度与难度偏置：Dr.GRPO (去std/去单条长度)、DAPO (Token Mean)", C_BLUE_BG, C_BLUE_BD),
+        (255, 96, "2. 放开探索与保高熵梯度：DAPO (Clip-Higher)、CISPO (权重裁剪不断梯度)", C_ORANGE_BG, C_ORANGE_BD),
+        (255, 174, "3. 粒度匹配与平滑信任域：GSPO (序列级比率)、SAPO (软门控)、DPPO/AReaL", C_GREEN_BG, C_GREEN_BD),
+        (255, 252, "4. 多样性与 pass@k 优化：MaxRL (高阶似然)、SimKO (平滑非对称重分配)", C_PURPLE_BG, C_PURPLE_BD),
+    ]
+    for x, y, txt, bg, bd in axes:
+        c.left_box(x, y, 540, 56, [txt], fill=bg, stroke=bd, fs=12)
+        c.arrow(190, 160, x, y + 28)
+    c.save("s2-02-grpo-variants-1.svg")
+
+    # 11. s2-02-grpo-variants-2.svg : Trust Region Evolution
+    c = SvgCanvas(820, 290, "Trust Region Evolution")
+    stages = [
+        (20, "TRPO (2015)", ["二阶 Hessian + 共轭梯度", "严密 KL<=delta 保证", "算力O(N^2)大模型不可用"], C_GRAY_BG, C_GRAY_BD),
+        (220, "PPO-Clip (2017)", ["一阶近似 Clip r_t", "工程极简、免二阶导", "痛点：比率不能控真实 KL"], C_BLUE_BG, C_BLUE_BD),
+        (420, "DPPO (2025)", ["直控高效散度 TV/Bin-KL", "精准防低概率分布爆冲", "摆脱间接比率陷阱"], C_GREEN_BG, C_GREEN_BD),
+        (620, "AReaL (2025)", ["Decoupled PPO 锚点解耦", "pi_prox 与 pi_behav 分离", "全异步 Staleness 稳定化"], C_ORANGE_BG, C_ORANGE_BD),
+    ]
+    for i, (x, title, lines, bg, bd) in enumerate(stages):
+        c.box(x, 55, 178, 175, [title, ""] + lines, fill=bg, stroke=bd, fs=11.5)
+        if i < len(stages) - 1:
+            c.arrow(x + 178, 142, stages[i + 1][0], 142)
+    c.save("s2-02-grpo-variants-2.svg")
+
+    # 12. s3-01-moe-mismatch-1.svg : MoE Mismatch & 5 Mitigations
+    c = SvgCanvas(840, 330, "MoE Train-Inference Mismatch")
+    c.box(25, 24, 290, 60, ["同一隐藏状态 h_{t,l} 微小数值扰动", "(FP8/BF16、变长 Batch、内核差异)"], fill=C_GRAY_BG, stroke=C_GRAY_BD, fs=12)
+    c.box(25, 120, 138, 66, ["推理侧 Router", "Top-8: {E1, E3...}"], fill=C_ORANGE_BG, stroke=C_ORANGE_BD, fs=11.5)
+    c.box(177, 120, 138, 66, ["训练侧 Router", "Top-8: {E1, E17...}"], fill=C_RED_BG, stroke=C_RED_BD, fs=11.5)
+    c.box(25, 224, 290, 74, ["60+ 层残差流级联分叉!", "pi_train / pi_infer 异常飙升或骤降", "引发极端梯度的雪崩坍塌"], fill=C_RED_BG, stroke=C_RED_BD, fs=12)
+    c.arrow(100, 84, 94, 120)
+    c.arrow(240, 84, 246, 120)
+    c.arrow(94, 186, 120, 224)
+    c.arrow(246, 186, 220, 224)
+
+    defs = [
+        (375, 26, "1. R3 / Keep Routing：推理记路由掩码，训练前向强行回放相同专家", C_BLUE_BG, C_BLUE_BD),
+        (375, 102, "2. IcePop / TIS / MIS：双向区间 [alpha, beta] 直接归零异常飘移梯度", C_GREEN_BG, C_GREEN_BD),
+        (375, 178, "3. GSPO + Keep Sampling Mask：序列几何平滑 + 对齐 Top-p 支撑集", C_PURPLE_BG, C_PURPLE_BD),
+        (375, 254, "4. 系统侧锁死：FP32 Router Gate + Batch-Invariant 确定性核", C_TEAL_BG, C_TEAL_BD),
+    ]
+    for x, y, txt, bg, bd in defs:
+        c.left_box(x, y, 440, 56, [txt], fill=bg, stroke=bd, fs=12)
+        c.arrow(315, 155, x, y + 28, dashed=True, color=bd)
+    c.save("s3-01-moe-mismatch-1.svg")
+
+    # 13. s3-01-moe-mismatch-2.svg : DeepSeek R1 -> V3.2 -> V4
+    c = SvgCanvas(840, 320, "DeepSeek RL Evolution")
+    cols = [
+        (20, "DeepSeek-R1 (2025.01)", [
+            "671B MoE + 纯 RLVR 起步",
+            "标准 GRPO + k_3 KL + 规则奖",
+            "冷启动 SFT -> 推理 RL -> 蒸馏",
+            "痛点：长周期 MoE 稳态不足"
+        ], C_BLUE_BG, C_BLUE_BD),
+        (295, "DeepSeek-V3.2 (2025.12)", [
+            "DSA 稀疏 + RL >10% 预训算力",
+            "1) Unbiased KL Estimate",
+            "2) Off-Policy Seq Masking",
+            "3) Keep Routing & Sampling Mask",
+            "1800+ 合成 Agent 环境蒸馏"
+        ], C_ORANGE_BG, C_ORANGE_BD),
+        (570, "DeepSeek-V4 (2026)", [
+            "Flash 284B / Pro 1.6T, 1M 上下文",
+            "Rubric-Guided Self-Judging RL",
+            "统一对话/推理 (low/high/max)",
+            "Multi-Teacher OPD 多师汇聚"
+        ], C_GREEN_BG, C_GREEN_BD),
+    ]
+    for i, (x, t, ls, bg, bd) in enumerate(cols):
+        c.left_box(x, 38, 245, 240, [t, ""] + ls, fill=bg, stroke=bd, fs=12)
+        if i < 2:
+            c.arrow(x + 245, 158, cols[i + 1][0], 158)
+    c.save("s3-01-moe-mismatch-2.svg")
+
+    # 14. s3-02-reasoning-scaling-1.svg : 4-Stage Reasoning Funnel
+    c = SvgCanvas(840, 280, "Four-Stage Reasoning Emergence")
+    funs = [
+        (20, "1. Pretraining", ["海量知识与代码符号", "注入潜在组合先验", "大 k 下具备潜在命中"], C_GRAY_BG, C_GRAY_BD),
+        (230, "2. Mid-Training", ["密集 CoT / 数学退火", "铺设长链注意力骨干", "拔高底座能力天花板"], C_BLUE_BG, C_BLUE_BD),
+        (440, "3. Cold-Start SFT", ["注入 <think> 与工具流", "统一结构与语言一致性", "跨过 RL 稀疏死亡谷"], C_ORANGE_BG, C_ORANGE_BD),
+        (650, "4. RLVR / Agentic", ["真环境千万次试错反馈", "激发自我回溯/验算搜索", "拓展复杂组合边界"], C_GREEN_BG, C_GREEN_BD),
+    ]
+    for i, (x, t, ls, bg, bd) in enumerate(funs):
+        c.box(x, 52, 175, 175, [t, ""] + ls, fill=bg, stroke=bd, fs=11.5)
+        if i < 3:
+            c.arrow(x + 175, 140, funs[i + 1][0], 140)
+    c.save("s3-02-reasoning-scaling-1.svg")
+
+    # 15. s3-02-reasoning-scaling-2.svg : ProRL Reset Curve
+    c = SvgCanvas(780, 340, "ProRL Reference Reset Scaling")
+    c.text(390, 26, "传统固定锚点 RL 早衰饱和 vs ProRL 周期性重置 Reference Policy 持续突破", fs=14, bold=True)
+    ox, oy, pw, ph = 80, 275, 640, 215
+    c.line(ox, oy, ox + pw, oy, "#374151", w=1.5)
+    c.line(ox, oy - ph, ox, oy, "#374151", w=1.5)
+    c.text(ox + pw / 2, oy + 40, "RL 训练步数 (Steps: 0 -> 3000)", fs=12, bold=True)
+    c.text(30, oy - ph / 2, "能力上限 (%)", fs=12, bold=True, rotate=-90)
+    # Vanilla curve
+    van_pts = []
+    for i in range(61):
+        s = i * 50
+        v = 25 + 34 * (1 - math.exp(-s / 380))
+        van_pts.append((ox + s / 3000 * pw, oy - (v - 20) / 65 * ph))
+    c.curve(van_pts, C_RED_BD, w=2.4, dashed=True)
+    # ProRL curve
+    prorl_raw = [(0,25),(250,43),(500,53),(800,57),(801,57.5),(1100,64),(1500,67.5),(1501,68),(1850,73),(2200,75.5),(2201,75.8),(2600,79),(3000,81.5)]
+    prorl_pts = [(ox + s / 3000 * pw, oy - (v - 20) / 65 * ph) for s, v in prorl_raw]
+    c.curve(prorl_pts, C_BLUE_BD, w=2.8)
+    for step, lbl in [(800, "Reset #1"), (1500, "Reset #2"), (2200, "Reset #3")]:
+        rx = ox + step / 3000 * pw
+        c.line(rx, oy - ph, rx, oy, C_ORANGE_BD, dashed=True, w=1.6)
+        c.text(rx + 4, oy - ph + 16, lbl, anchor="start", fs=11, bold=True, color=C_ORANGE_BD)
+    c.box(445, 195, 260, 58, ["蓝实线：ProRL 滑动参考+优化器重置", "红虚线：固定 pi_ref 橡皮筋拉力锁死"], fill=C_GRAY_BG, stroke="#9ca3af", title_bold=False, fs=11)
+    c.save("s3-02-reasoning-scaling-2.svg")
+
+    # 16. s4-01-memory-precision-1.svg : Stacked VRAM Bar Chart
+    c = SvgCanvas(820, 350, "GRPO vs PPO VRAM Breakdown")
+    c.text(410, 26, "PPO 与四类 GRPO 配置静态模型显存倍率对比 (x Psi Bytes, 含权重与优化器状态)", fs=13.5, bold=True)
+    ox, oy, pw, ph = 80, 290, 680, 225
+    c.line(ox, oy, ox + pw, oy, "#374151", w=1.5)
+    c.line(ox, oy - ph, ox, oy, "#374151", w=1.5)
+    for g in [10, 20, 30]:
+        gy = oy - g / 38 * ph
+        c.line(ox, gy, ox + pw, gy, "#e5e7eb", dashed=True, w=1)
+        c.text(ox - 10, gy + 4, f"{g}x", anchor="end", fs=11)
+    bars = [
+        ("PPO 全量", [(2, "#2563eb"), (14, "#93c5fd"), (16, "#a855f7"), (4, "#f97316"), (2, "#22c55e")]),
+        ("GRPO 朴素", [(2, "#2563eb"), (14, "#93c5fd"), (0, "#a855f7"), (2, "#f97316"), (2, "#22c55e")]),
+        ("GRPO 共享", [(2, "#2563eb"), (14, "#93c5fd"), (0, "#a855f7"), (2, "#f97316"), (0, "#22c55e")]),
+        ("GRPO 去KL", [(2, "#2563eb"), (14, "#93c5fd"), (0, "#a855f7"), (0, "#f97316"), (0, "#22c55e")]),
+        ("全 CPU Offload", [(2, "#2563eb"), (0, "#93c5fd"), (0, "#a855f7"), (0, "#f97316"), (0, "#22c55e")]),
+    ]
+    bw = 70
+    for idx, (lbl, segs) in enumerate(bars):
+        bx = ox + 45 + idx * 128
+        cur_y = oy
+        tot = 0
+        for val, col in segs:
+            if val <= 0:
+                continue
+            sh = val / 38 * ph
+            c.elems.append(f'<rect x="{bx}" y="{cur_y - sh:.1f}" width="{bw}" height="{sh:.1f}" fill="{col}" stroke="#ffffff" stroke-width="1"/>')
+            cur_y -= sh
+            tot += val
+        c.text(bx + bw / 2, cur_y - 6, f"{tot}x", fs=12, bold=True)
+        c.text(bx + bw / 2, oy + 20, lbl, fs=11.5, bold=True)
+    c.left_box(495, 58, 255, 118, [
+        "图例：静态显存组成",
+        "深蓝: Actor BF16 权重 (2x)",
+        "浅蓝: Grad+Master+Adam (14x)",
+        "紫: Critic(16x)  橙: Ref/RM  绿: 独立Rollout"
+    ], fill="#ffffff", stroke="#cbd5e1", fs=11)
+    c.save("s4-01-memory-precision-1.svg")
+
+    # 17. s4-01-memory-precision-2.svg : INT8 vs FP8 Bit Layouts
+    c = SvgCanvas(820, 290, "INT8 vs FP8 Format")
+    rows = [
+        (36, "INT8（均匀定点）", [("S(1)", 45, C_RED_BG), ("整数幅值 7-bit [-127, 127]", 285, C_GRAY_BG)], "线性网格对通道离群值敏感；W8A8 常依赖离线校准"),
+        (118, "FP8 E4M3（前向/推理主流）", [("S", 45, C_RED_BG), ("Exp (4-bit)", 170, C_BLUE_BG), ("Mant (3-bit)", 115, C_GREEN_BG)], "动态范围大，完美支持 RL 权重热更后的纯在线分块缩放"),
+        (200, "FP8 E5M2（反向梯度专用）", [("S", 45, C_RED_BG), ("Exp (5-bit)", 205, C_BLUE_BG), ("M(2)", 80, C_GREEN_BG)], "指数同 FP16（最大 +/-57344），防训练梯度下溢/爆炸"),
+    ]
+    for y, title, segs, note in rows:
+        c.text(30, y, title, anchor="start", fs=13, bold=True)
+        cx = 30
+        for lbl, w, bg in segs:
+            c.elems.append(f'<rect x="{cx}" y="{y+10}" width="{w}" height="38" fill="{bg}" stroke="#4b5563" stroke-width="1.3"/>')
+            c.text(cx + w / 2, y + 34, lbl, fs=11.5, bold=True)
+            cx += w
+        c.left_box(380, y + 6, 415, 46, [note], fill="#f8fafc", stroke="#cbd5e1", fs=11.5)
+    c.save("s4-01-memory-precision-2.svg")
+
+    # 18. s4-02-serving-kv-comm-1.svg : PD Disaggregation & KV Transfer
+    c = SvgCanvas(820, 260, "PD Disaggregation KV Transfer")
+    c.box(25, 50, 210, 95, ["Prefill 节点池", "高算力 Compute-Bound", "TP/DP + Chunked Prefill"], fill=C_BLUE_BG, stroke=C_BLUE_BD, fs=12)
+    c.box(295, 50, 230, 95, ["KV Cache 分布式传输", "GPUDirect RDMA / NIXL", "MLA 压缩 + 逐层流水重叠"], fill=C_ORANGE_BG, stroke=C_ORANGE_BD, fs=12)
+    c.box(585, 50, 210, 95, ["Decode 节点池", "高带宽大并发 KV 驻留", "Attention DP + Wide-EP"], fill=C_GREEN_BG, stroke=C_GREEN_BD, fs=12)
+    c.arrow(235, 98, 295, 98)
+    c.arrow(525, 98, 585, 98)
+    c.box(95, 175, 630, 56, ["注：结合 HiCache/Mooncake 多级 DRAM/NVMe 缓存及粘性路由，可消除 90%+ 多轮 Agent 重算"], fill=C_YELLOW_BG, stroke=C_YELLOW_BD, title_bold=False, fs=12)
+    c.save("s4-02-serving-kv-comm-1.svg")
+
+    # 19. s4-02-serving-kv-comm-2.svg : PagedAttention vs RadixAttention
+    c = SvgCanvas(820, 290, "vLLM Paged vs SGLang Radix")
+    c.text(200, 28, "vLLM (PagedAttention 块哈希页表)", fs=13.5, bold=True)
+    c.box(100, 48, 200, 48, ["Prompt X (共享物理块 0..7)"], fill=C_GRAY_BG, stroke=C_GRAY_BD, fs=11.5)
+    c.box(30, 145, 155, 60, ["Req 1 页表", "Blocks [0..7, 12]"], fill=C_BLUE_BG, stroke=C_BLUE_BD, fs=11.5)
+    c.box(215, 145, 155, 60, ["Req 2 页表", "Blocks [0..7, 19]"], fill=C_BLUE_BG, stroke=C_BLUE_BD, fs=11.5)
+    c.arrow(155, 96, 108, 145)
+    c.arrow(245, 96, 292, 145)
+    c.text(200, 240, "固定大小 Block Hash APC，适合标准批共享", fs=11.5, color="#4b5563")
+
+    c.line(410, 20, 410, 270, "#e5e7eb", dashed=True, w=1.5)
+    c.text(620, 28, "SGLang (RadixAttention 动态前缀树)", fs=13.5, bold=True)
+    c.box(500, 48, 240, 46, ["树根：System + Prompt X"], fill=C_GREEN_BG, stroke=C_GREEN_BD, fs=11.5)
+    c.box(440, 132, 165, 50, ["Turn 1 + Tool A", "(子树枝共享 KV)"], fill=C_GREEN_BG, stroke=C_GREEN_BD, fs=11)
+    c.box(635, 132, 165, 50, ["Turn 1 + Tool B", "(子树枝共享 KV)"], fill=C_GREEN_BG, stroke=C_GREEN_BD, fs=11)
+    c.box(440, 215, 165, 48, ["Turn 2 续枝 / LRU 逐出"], fill=C_ORANGE_BG, stroke=C_ORANGE_BD, fs=11)
+    c.arrow(560, 94, 522, 132)
+    c.arrow(680, 94, 718, 132)
+    c.arrow(522, 182, 522, 215)
+    c.save("s4-02-serving-kv-comm-2.svg")
+
+    # 20. s5-01-dist-backprop-moe-lc-1.svg : 5D Parallel Backprop
+    c = SvgCanvas(840, 320, "5D Parallel Backprop in RL")
+    top = [
+        (20, "1. Sequence Packing", ["变长无填充拼接", "传入 loss_mask m_t"], C_GRAY_BG, C_GRAY_BD),
+        (225, "2. 5D 前向重算", ["TP+CP+EP+PP", "激活检查点省显存"], C_BLUE_BG, C_BLUE_BD),
+        (430, "3. Chunked FP32 CE", ["分块投影算 logp", "防 BTxV 爆显存"], C_ORANGE_BG, C_ORANGE_BD),
+        (635, "4. 5D 梯度归约", ["CP 传 dK,dV / EP 反向", "末步 ReduceScatter"], C_GREEN_BG, C_GREEN_BD),
+    ]
+    for i, (x, t, ls, bg, bd) in enumerate(top):
+        c.box(x, 24, 180, 82, [t] + ls, fill=bg, stroke=bd, fs=11.5)
+        if i < 3:
+            c.arrow(x + 180, 65, top[i + 1][0], 65)
+    c.left_box(20, 135, 795, 155, [
+        "各分布式维度反向职责与全局同步要点：",
+        "• TP + SP：AllGather 恢复激活与反向线性层激活梯度 ReduceScatter / AllReduce",
+        "• CP (Ring / Ulysses)：异步环传 dK, dV 切片或两次 All-to-All 转置 Head 梯度",
+        "• EP (MoE)：反向 Combine (对应前向 Dispatch) -> 专家反向 -> 反向 Dispatch",
+        "• DP / FSDP + 梯度累加：前 k-1 微步保持 no_sync 本地累加，末步统一触发全局有效 Token 归一化平均"
+    ], fill=C_PURPLE_BG, stroke=C_PURPLE_BD, fs=12)
+    c.save("s5-01-dist-backprop-moe-lc-1.svg")
+
+    # 21. s5-01-dist-backprop-moe-lc-2.svg : FSDP + CP Overlap Timeline
+    c = SvgCanvas(820, 270, "FSDP + CP Compute-Communication Overlap")
+    c.text(410, 26, "Long-Context 下 FSDP 分层预取/归约与 Ring CP 多流并发计算通信重叠", fs=13.5, bold=True)
+    for ry, lbl in [(82, "Compute 流"), (148, "FSDP 通信流"), (214, "CP 通信流")]:
+        c.text(115, ry + 5, lbl, anchor="end", fs=12, bold=True)
+    blocks = [
+        (135, 60, 150, 44, ["Layer L Fwd"], C_BLUE_BG, C_BLUE_BD),
+        (298, 60, 150, 44, ["Layer L+1 Fwd"], C_BLUE_BG, C_BLUE_BD),
+        (478, 60, 150, 44, ["Layer L+1 Bwd"], C_BLUE_BG, C_BLUE_BD),
+        (642, 60, 150, 44, ["Layer L Bwd"], C_BLUE_BG, C_BLUE_BD),
+        (135, 126, 145, 44, ["AG(Layer L+1)"], C_ORANGE_BG, C_ORANGE_BD),
+        (298, 126, 145, 44, ["AG(Layer L+2)"], C_ORANGE_BG, C_ORANGE_BD),
+        (478, 126, 145, 44, ["AG(L) + RS(L+1)"], C_ORANGE_BG, C_ORANGE_BD),
+        (642, 126, 145, 44, ["RS(Layer L)"], C_ORANGE_BG, C_ORANGE_BD),
+        (135, 192, 140, 44, ["Ring P2P K,V"], C_GREEN_BG, C_GREEN_BD),
+        (298, 192, 140, 44, ["Ring P2P K,V"], C_GREEN_BG, C_GREEN_BD),
+        (478, 192, 140, 44, ["P2P dK, dV"], C_GREEN_BG, C_GREEN_BD),
+        (642, 192, 140, 44, ["P2P dK, dV"], C_GREEN_BG, C_GREEN_BD),
+    ]
+    for x, y, w, h, ls, bg, bd in blocks:
+        c.box(x, y, w, h, ls, fill=bg, stroke=bd, fs=11.5, title_bold=False)
+    c.save("s5-01-dist-backprop-moe-lc-2.svg")
+
+    # 22. s5-02-determinism-invariance-1.svg : Batch Invariance
+    c = SvgCanvas(820, 290, "Batch Invariance Mechanism")
+    c.text(200, 26, "非批不变核 (随并发 B 改变加法树)", fs=13.5, bold=True, color=C_RED_BD)
+    c.box(25, 48, 165, 58, ["推理步 B=13", "Split-KV 切 4 块"], fill=C_GRAY_BG, stroke=C_GRAY_BD, fs=11.5)
+    c.box(210, 48, 165, 58, ["重算步 B=64", "Split-KV 切 1 块"], fill=C_GRAY_BG, stroke=C_GRAY_BD, fs=11.5)
+    c.box(25, 150, 350, 100, [
+        "(s1+s2)+(s3+s4) != ((s1+s2)+s3)+s4",
+        "微小尾数漂移 (~1e-4) 触发",
+        "Argmax 跳词 & MoE 路由翻转!",
+        "注：atomicAdd 因硬件乱序只会更糟!"
+    ], fill=C_RED_BG, stroke=C_RED_BD, fs=11.5)
+    c.arrow(107, 106, 150, 150)
+    c.arrow(292, 106, 250, 150)
+
+    c.line(410, 20, 410, 265, "#e5e7eb", dashed=True, w=1.5)
+    c.text(615, 26, "Batch-Invariant 批不变内核", fs=13.5, bold=True, color=C_GREEN_BD)
+    c.box(445, 48, 340, 74, [
+        "无论并发 B=1, 13 还是 64：",
+        "强行锁定固定 Split-K / Split-KV 块尺寸与 RMSNorm 树"
+    ], fill=C_GREEN_BG, stroke=C_GREEN_BD, fs=11.5)
+    c.box(445, 158, 340, 92, [
+        "所有步按严格一致浮点累加顺序求值",
+        "=> 比特级 100% 确定性 (Bitwise Exact)",
+        "=> pi_train == pi_infer 彻底消除噪声"
+    ], fill=C_BLUE_BG, stroke=C_BLUE_BD, fs=11.5)
+    c.arrow(615, 122, 615, 158)
+    c.save("s5-02-determinism-invariance-1.svg")
+
+    # 23. s5-03-async-longtail-1.svg : Sync vs APRIL vs Full Async Timelines
+    c = SvgCanvas(840, 310, "Sync vs APRIL vs Full Async Timelines")
+    c.text(125, 62, "1. 同步共卡 (Sync)", anchor="end", fs=12, bold=True)
+    c.box(140, 38, 220, 42, ["Rollout 短/中批次"], fill=C_BLUE_BG, stroke=C_BLUE_BD, fs=11.5)
+    c.box(365, 38, 175, 42, ["长尾空转 wait!"], fill=C_RED_BG, stroke=C_RED_BD, fs=11.5)
+    c.box(545, 38, 145, 42, ["Actor Bwd"], fill=C_GREEN_BG, stroke=C_GREEN_BD, fs=11.5)
+    c.box(695, 38, 120, 42, ["下轮 Rollout"], fill=C_GRAY_BG, stroke=C_GRAY_BD, fs=11.5)
+
+    c.text(125, 134, "2. 主动截断 (APRIL)", anchor="end", fs=12, bold=True)
+    c.box(140, 110, 200, 42, ["过采样 + /abort 长尾"], fill=C_BLUE_BG, stroke=C_BLUE_BD, fs=11.5)
+    c.box(345, 110, 145, 42, ["Train Step k"], fill=C_GREEN_BG, stroke=C_GREEN_BD, fs=11.5)
+    c.box(495, 110, 175, 42, ["续跑前缀 + 新 k+1"], fill=C_BLUE_BG, stroke=C_BLUE_BD, fs=11.5)
+    c.box(675, 110, 140, 42, ["Train k+1"], fill=C_GREEN_BG, stroke=C_GREEN_BD, fs=11.5)
+
+    c.text(125, 212, "3. 全异步 Rollout 池", anchor="end", fs=12, bold=True)
+    c.box(140, 188, 220, 42, ["流式生成不中断"], fill=C_BLUE_BG, stroke=C_BLUE_BD, fs=11.5)
+    c.box(365, 188, 220, 42, ["无气泡热更后继续采样"], fill=C_BLUE_BG, stroke=C_BLUE_BD, fs=11.5)
+    c.box(590, 188, 225, 42, ["Partial Rollout 跨版本接力"], fill=C_BLUE_BG, stroke=C_BLUE_BD, fs=11.5)
+
+    c.text(125, 266, "3. 全异步 Train 池", anchor="end", fs=12, bold=True)
+    c.box(140, 242, 100, 42, ["预热"], fill=C_GRAY_BG, stroke=C_GRAY_BD, fs=11.5)
+    c.box(245, 242, 185, 42, ["Train Step k (满载)"], fill=C_GREEN_BG, stroke=C_GREEN_BD, fs=11.5)
+    c.box(435, 242, 185, 42, ["Train Step k+1 (满载)"], fill=C_GREEN_BG, stroke=C_GREEN_BD, fs=11.5)
+    c.box(625, 242, 190, 42, ["Train Step k+2 (满载)"], fill=C_GREEN_BG, stroke=C_GREEN_BD, fs=11.5)
+    c.save("s5-03-async-longtail-1.svg")
+
+    # 24. s5-03-async-longtail-2.svg : Partial Rollout KV Cache Schools
+    c = SvgCanvas(820, 280, "Partial Rollout KV Cache Handling")
+    c.text(410, 24, "流派一：AReaL / slime APRIL —— 丢弃旧 KV Cache 并以新权重快速 Re-prefill", fs=13, bold=True, color=C_BLUE_BD)
+    c.box(30, 42, 225, 74, ["旧策略 theta_old 生成前缀", "保存 token y_{1:t} 与 logp_behav"], fill=C_BLUE_BG, stroke=C_BLUE_BD, fs=11.5)
+    c.box(295, 42, 230, 74, ["更新 theta_new 触发中断", "明确清空销毁旧权重 KV Cache!"], fill=C_RED_BG, stroke=C_RED_BD, fs=11.5)
+    c.box(565, 42, 225, 74, ["用 theta_new 对 [x, y_{1:t}]", "极速并行 Re-prefill 后继续解"], fill=C_GREEN_BG, stroke=C_GREEN_BD, fs=11.5)
+    c.arrow(255, 79, 295, 79)
+    c.arrow(525, 79, 565, 79)
+
+    c.line(30, 142, 790, 142, "#e5e7eb", dashed=True, w=1.5)
+    c.text(410, 166, "流派二：PipelineRL —— 原地保留旧策略 KV Cache 直接热更继续解码", fs=13, bold=True, color=C_ORANGE_BD)
+    c.box(30, 184, 225, 74, ["旧策略 theta_old 生成前缀", "KV 向量驻留在活跃槽位"], fill=C_ORANGE_BG, stroke=C_ORANGE_BD, fs=11.5)
+    c.box(295, 184, 230, 74, ["In-Flight 在途热更新权重", "不驱逐! 直接保留复用旧 KV"], fill=C_YELLOW_BG, stroke=C_YELLOW_BD, fs=11.5)
+    c.box(565, 184, 225, 74, ["免除 Re-prefill 实现 2x 加速", "代价：容忍轻微 KV 表征陈旧度"], fill=C_ORANGE_BG, stroke=C_ORANGE_BD, fs=11.5)
+    c.arrow(255, 221, 295, 221)
+    c.arrow(525, 221, 565, 221)
+    c.save("s5-03-async-longtail-2.svg")
+
+    # 25. s6-01-slime-areal-arch-1.svg : AReaL vs slime Bottleneck Diagnosis
+    c = SvgCanvas(820, 290, "AReaL vs slime Bottlenecks")
+    c.text(205, 28, "AReaL：聚焦“同步栅栏与时间维长尾”", fs=13.5, bold=True, color=C_BLUE_BD)
+    c.left_box(25, 48, 360, 82, ["诊断根源：", "全球 Sync Barrier 强迫 95% 卡等待 5% 长尾；", "共卡切换令两端算力轮番熄火闲置。"], fill=C_BLUE_BG, stroke=C_BLUE_BD, fs=12)
+    c.left_box(25, 166, 360, 96, ["核心破局（算法-系统共设计）：", "1. 全异步零阻塞生产者-消费者双池", "2. Interruptible Partial Rollout 接力", "3. Decoupled PPO 稳定吃进高陈旧样本"], fill=C_BLUE_BG, stroke=C_BLUE_BD, fs=12)
+    c.arrow(205, 130, 205, 166)
+
+    c.text(615, 28, "slime：聚焦“引擎前缀复用、MoE 与工业闭环”", fs=13.5, bold=True, color=C_GREEN_BD)
+    c.left_box(435, 48, 360, 82, ["诊断根源：", "多轮 Agent/树搜前缀重复预填充冗余；", "千亿 Megatron MoE 权重向 SGLang 回传慢。"], fill=C_GREEN_BG, stroke=C_GREEN_BD, fs=12)
+    c.left_box(435, 166, 360, 96, ["核心破局（底层引擎极致垂直耦合）：", "1. sgl-router Radix 粘性复用 + DeepEP", "2. APRIL 主动过采样中止控近 On-Policy", "3. CUDA IPC 分桶快传 + TITO 多轮原生"], fill=C_GREEN_BG, stroke=C_GREEN_BD, fs=12)
+    c.arrow(615, 130, 615, 166)
+    c.save("s6-01-slime-areal-arch-1.svg")
+
+    # 26. s6-01-slime-areal-arch-2.svg : slime End-to-End Flow
+    c = SvgCanvas(840, 300, "slime End-to-End Architecture")
+    c.box(25, 34, 225, 86, ["1. Rollout Manager", "拉取 Prompt 组 (x * G)", "管理 APRIL 过采样调度"], fill=C_GRAY_BG, stroke=C_GRAY_BD, fs=11.5)
+    c.box(305, 34, 230, 86, ["2. sgl-router + SGLang", "Radix 前缀树粘性复用", "TITO + /abort_request + logp"], fill=C_BLUE_BG, stroke=C_BLUE_BD, fs=11.5)
+    c.box(590, 34, 225, 86, ["3. Verifier / Sandbox", "沙盒编译/数学规则打分", "产出 R_i 与 0/1 loss_mask"], fill=C_ORANGE_BG, stroke=C_ORANGE_BD, fs=11.5)
+    c.box(590, 178, 225, 86, ["4. Data Buffer", "动态采样过滤全对/全错", "计算 GRPO/Reinforce++ 优势"], fill=C_YELLOW_BG, stroke=C_YELLOW_BD, fs=11.5)
+    c.box(305, 178, 230, 86, ["5. Megatron-LM Actor", "Karmarkar-Karp 均衡打包", "5D 并行 + 分块 FP32 Loss"], fill=C_GREEN_BG, stroke=C_GREEN_BD, fs=11.5)
+    c.box(25, 178, 225, 86, ["6. Bucket Weight Sync", "Flattened 张量连续打桶", "CUDA IPC / NCCL 秒级刷新"], fill=C_PURPLE_BG, stroke=C_PURPLE_BD, fs=11.5)
+    c.arrow(250, 77, 305, 77)
+    c.arrow(535, 77, 590, 77)
+    c.arrow(702, 120, 702, 178)
+    c.arrow(590, 221, 535, 221)
+    c.arrow(305, 221, 250, 221)
+    c.arrow(137, 178, 137, 120, color=C_PURPLE_BD, dashed=True)
+    c.save("s6-01-slime-areal-arch-2.svg")
+
+    # 27. s6-02-framework-selection-1.svg : Framework Selection Tree
+    c = SvgCanvas(840, 340, "LLM RL Framework Selection Tree")
+    c.box(250, 18, 340, 52, ["约束评估：是否仅 <= 1~8 卡 / LoRA 快速验证？"], fill=C_YELLOW_BG, stroke=C_YELLOW_BD, fs=12.5)
+    c.box(30, 118, 255, 64, ["选 Unsloth (极致省显存 LoRA)", "或 TRL (敏捷改写新 Loss 原型)"], fill=C_GRAY_BG, stroke=C_GRAY_BD, fs=12)
+    c.box(435, 118, 370, 56, ["多机集群：追求全能均衡 vs 极限压榨？"], fill=C_YELLOW_BG, stroke=C_YELLOW_BD, fs=12.5)
+    c.box(270, 235, 220, 72, ["选 VeRL", "HybridEngine 同步/单步异步", "通用全能科研 & 工业基线"], fill=C_BLUE_BG, stroke=C_BLUE_BD, fs=11.5)
+    c.box(520, 235, 145, 72, ["选 slime", "千亿 MoE & 多轮", "TITO Agentic 首选"], fill=C_GREEN_BG, stroke=C_GREEN_BD, fs=11.5)
+    c.box(685, 235, 140, 72, ["选 AReaL", "64K 极端长尾 CoT", "全异步流式吞吐"], fill=C_ORANGE_BG, stroke=C_ORANGE_BD, fs=11.5)
+
+    c.poly_arrow([(250, 44), (157, 44), (157, 118)])
+    c.text(175, 36, "是 (单机/原型)", fs=11, bold=True)
+    c.poly_arrow([(590, 44), (620, 44), (620, 118)])
+    c.text(665, 36, "否 (大规模集群)", fs=11, bold=True)
+
+    c.poly_arrow([(435, 146), (380, 146), (380, 235)])
+    c.text(390, 138, "通用基线", fs=11, bold=True)
+    c.poly_arrow([(620, 174), (620, 204), (592, 204), (592, 235)])
+    c.text(560, 200, "MoE / Agent", fs=11, bold=True)
+    c.poly_arrow([(620, 174), (620, 204), (755, 204), (755, 235)])
+    c.text(725, 200, "极长尾异步", fs=11, bold=True)
+    c.save("s6-02-framework-selection-1.svg")
+
+    print(f"Generated 27 SVGs into {OUT_DIR}")
+
+
+if __name__ == "__main__":
+    build_all()

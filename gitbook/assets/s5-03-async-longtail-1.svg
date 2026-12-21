@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="310" viewBox="0 0 840 310">
+<defs><marker id="arr" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#374151"/></marker></defs>
+<title>Sync vs APRIL vs Full Async Timelines</title>
+<rect width="840" height="310" fill="#ffffff" rx="6"/>
+<text x="125" y="62" text-anchor="end" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="12" font-weight="700" fill="#111827">1. 同步共卡 (Sync)</text>
+<rect x="140" y="38" width="220" height="42" rx="8" fill="#eef4ff" stroke="#2563eb" stroke-width="1.6"/>
+<text x="250.0" y="61.8" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="700" fill="#111827">Rollout 短/中批次</text>
+<rect x="365" y="38" width="175" height="42" rx="8" fill="#fef2f2" stroke="#dc2626" stroke-width="1.6"/>
+<text x="452.5" y="61.8" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="700" fill="#111827">长尾空转 wait!</text>
+<rect x="545" y="38" width="145" height="42" rx="8" fill="#ecfdf5" stroke="#16a34a" stroke-width="1.6"/>
+<text x="617.5" y="61.8" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="700" fill="#111827">Actor Bwd</text>
+<rect x="695" y="38" width="120" height="42" rx="8" fill="#f3f4f6" stroke="#4b5563" stroke-width="1.6"/>
+<text x="755.0" y="61.8" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="700" fill="#111827">下轮 Rollout</text>
+<text x="125" y="134" text-anchor="end" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="12" font-weight="700" fill="#111827">2. 主动截断 (APRIL)</text>
+<rect x="140" y="110" width="200" height="42" rx="8" fill="#eef4ff" stroke="#2563eb" stroke-width="1.6"/>
+<text x="240.0" y="133.8" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="700" fill="#111827">过采样 + /abort 长尾</text>
+<rect x="345" y="110" width="145" height="42" rx="8" fill="#ecfdf5" stroke="#16a34a" stroke-width="1.6"/>
+<text x="417.5" y="133.8" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="700" fill="#111827">Train Step k</text>
+<rect x="495" y="110" width="175" height="42" rx="8" fill="#eef4ff" stroke="#2563eb" stroke-width="1.6"/>
+<text x="582.5" y="133.8" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="700" fill="#111827">续跑前缀 + 新 k+1</text>
+<rect x="675" y="110" width="140" height="42" rx="8" fill="#ecfdf5" stroke="#16a34a" stroke-width="1.6"/>
+<text x="745.0" y="133.8" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="700" fill="#111827">Train k+1</text>
+<text x="125" y="212" text-anchor="end" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="12" font-weight="700" fill="#111827">3. 全异步 Rollout 池</text>
+<rect x="140" y="188" width="220" height="42" rx="8" fill="#eef4ff" stroke="#2563eb" stroke-width="1.6"/>
+<text x="250.0" y="211.8" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="700" fill="#111827">流式生成不中断</text>
+<rect x="365" y="188" width="220" height="42" rx="8" fill="#eef4ff" stroke="#2563eb" stroke-width="1.6"/>
+<text x="475.0" y="211.8" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="700" fill="#111827">无气泡热更后继续采样</text>
+<rect x="590" y="188" width="225" height="42" rx="8" fill="#eef4ff" stroke="#2563eb" stroke-width="1.6"/>
+<text x="702.5" y="211.8" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="700" fill="#111827">Partial Rollout 跨版本接力</text>
+<text x="125" y="266" text-anchor="end" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="12" font-weight="700" fill="#111827">3. 全异步 Train 池</text>
+<rect x="140" y="242" width="100" height="42" rx="8" fill="#f3f4f6" stroke="#4b5563" stroke-width="1.6"/>
+<text x="190.0" y="265.8" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="700" fill="#111827">预热</text>
+<rect x="245" y="242" width="185" height="42" rx="8" fill="#ecfdf5" stroke="#16a34a" stroke-width="1.6"/>
+<text x="337.5" y="265.8" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="700" fill="#111827">Train Step k (满载)</text>
+<rect x="435" y="242" width="185" height="42" rx="8" fill="#ecfdf5" stroke="#16a34a" stroke-width="1.6"/>
+<text x="527.5" y="265.8" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="700" fill="#111827">Train Step k+1 (满载)</text>
+<rect x="625" y="242" width="190" height="42" rx="8" fill="#ecfdf5" stroke="#16a34a" stroke-width="1.6"/>
+<text x="720.0" y="265.8" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="700" fill="#111827">Train Step k+2 (满载)</text>
+</svg>

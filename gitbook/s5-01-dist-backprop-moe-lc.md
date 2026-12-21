@@ -1,0 +1,215 @@
+# 多机多卡反向传播、MoE EP 与 Long-Context 通信重叠
+
+{% hint style="info" %}
+**本课目标**
+
+  - 彻底厘清多机多卡 RL 训练在 5D 并行拓扑（TP / CP / EP / PP / FSDP）下反向传播与局部梯度聚合的精确执行流；
+
+  - 从物理公式出发，彻底排查并推演“多 All-Reduce 几次 Loss”这一隐蔽分布式 Bug 在 SGD、AdamW、梯度裁剪与多目标损失下的真实灾难后果；
+
+  - 深度分析 MoE 专家并行（EP）对 RL 吞吐的正反两面影响，以及超长上下文（$$64\text{k}\sim 1\text{M}$$）场景下 CP（Ring / Ulysses）与 FSDP2 的计算—通信重叠机制。
+
+{% endhint %}
+
+在完成 Rollout 轨迹采样与环境打分后，大规模 RL 训练进入最沉重的计算引擎阶段：<strong>多机多卡策略更新（Actor Forward / Loss / Backward / Optimizer Step）</strong>。与单纯自回归语言模型预训练不同，RL 训练面对极度动态变长的生成轨迹、复杂的 Token 掩码、稀疏专家路由以及长达数十万 token 的推理链，其多卡反向传播与并行通信呈现出独特的工程挑战。
+
+## 核心问题 I7：多机多卡 RL 训练如何实现反向传播？
+
+多机多卡 RL 训练的反向传播核心遵循“<strong>序列紧凑打包 $$\to$$ 分块高精度对数概率重算 $$\to$$ 多维并行通信反向归约</strong>”三段式流水（图 10.1）。
+
+![](assets/s5-01-dist-backprop-moe-lc-1.svg)
+
+*图 10.1　多机多卡 RL 策略更新中的 Sequence Packing 与 5D 并行反向传播全链路*
+
+具体工程实现有四个 RL 独有的核心细节：
+
+1.  <strong>变长轨迹无浪费打包与 Loss Masking</strong>：同一个 Global Batch 里的推理轨迹长度参差不齐（有的 400 tokens，有的 18,000 tokens）。如果简单用 Padding 补齐到最长 18,000 再做矩阵乘，80% 算力会被无效 Pad 吞噬。工程框架（VeRL/slime/Megatron）利用 <strong>FlashAttention Variable-Length（`cu_seqlens`）Sequence Packing</strong> 将多条样本头尾拼接成接近均匀负载的超长条带，同时保留与序列一一对应的浮点掩码 $$m_t \in \{0, 1\}$$（将 Prompt 部分、Padding 部分以及 Agentic 环境返回的 Observation 工具输出部分全部置为 $$0$$，仅模型自身预测词元置为 $$1$$）；
+
+2.  <strong>分块对数概率与交叉熵（Chunked Logprob / CE）避免词表 OOM</strong>：在长序列下，如果直接完整前向产出形状为 $$(B\cdot T, V=151936)$$ 的 FP32 Logits 张量再求损失和反向求导，仅这一张临时表就会暴食数十 GB 显存！实战普遍在最后隐藏层 $$h \in \mathbb{R}^{(B\cdot T)\times d}$$ 上沿序列维按块（如每 1024 或 2048 tokens 一块）循环执行投影矩阵乘 $$h_{\text{chunk}} W_{\text{lm\_head}}^\top \to$$ FP32 算完 PPO/GRPO/KL 局部损失并<strong>立刻局部反传释放该块 Logits 显存</strong>，然后汇总 $$\nabla h$$ 回传给主干 Transformer；
+
+3.  <strong>全局有效 Token 归一化（Global Valid Token Normalization）</strong>：使用 DAPO Token-Mean 或标准分布式损失聚合时，必须先统计<strong>整个分布式训练组所有 Rank 累计的有效掩码总数 $$N_{\text{valid}}^{\text{global}} = \sum_{\text{dp\_ranks}} \sum m_t$$</strong>，然后按各节点局部贡献权重严格缩放本地梯度，防止长轨迹所在的 Rank 与短轨迹 Rank 梯度权重畸变；
+
+4.  <strong>Gradient Accumulation 期间关闭冗余梯度通信（`no_sync`）</strong>：通常一次全局 Policy Step 需要拆成多个 Micro-batch 累加，只有最后一个 Micro-batch 才触发跨机 DP/FSDP 梯度 `ReduceScatter`/`AllReduce`，此前所有步都在本地显存默默累加梯度。
+
+## 核心问题 A9：LLM 训练如果不小心多 All-Reduce 了几次 Loss，会发生什么？
+
+这道题看似是分布式框架代码手滑引发的低级 Bug，实则串联了<strong>计算图微分链、SGD vs AdamW 优化动力学、梯度裁剪、混精度缩放以及 RL 多项损失耦合</strong>五大核心底层原理！
+
+回答时首先必须做出极其关键的场景甄别：<strong>“多 All-Reduce 了几次 Loss”在工程上通常表现为两种不同代码误操作，但本质结果都是给优化器送入了严重畸变或尺度错乱的梯度</strong>。下面按最常见、最致命的错误形式逐层推导。
+
+### 错误定位：对带有计算图的张量 / 梯度多次执行归约（World Size = $$W$$）
+
+在标准 DDP / FSDP / Megatron 训练中，正确的执行逻辑是：<strong>第 $$r$$ 张卡独立计算本地局部损失 $$\ell_r(\theta)$$，直接调用 `__loss__.backward()`；由通信框架自动在梯度层面执行一次 `AVG`（或 `SUM` 后除以 $$W$$）</strong>，从而得到无偏全局平均梯度：
+
+$$
+\bar{g} = \frac{1}{W}\sum_{r=1}^W \nabla_\theta \ell_r(\theta)
+$$
+
+假设工程师因为不熟悉框架机制，在 `backward()` 之前对<strong>保留计算图的标量张量 `loss`</strong> 手滑额外执行了 $$k$$ 次可微分的 `dist.all_reduce(loss, op=ReduceOp.SUM)`（或者在梯度钩子中重复触发了 $$k$$ 次 `SUM` 梯度归约）。我们来算一下数学账：
+
+  - <strong>情景一（多做了 $$k$$ 次 `SUM` 归约）</strong>：本地损失经过 1 次带梯度的 `SUM` 后，每张卡拿到的损失变成 $$L_{\text{sum}} = \sum_{j=1}^W \ell_j(\theta)$$；注意在自动微分图里，每个 Rank $$r$$ 反向传播只回传流向本地参数的局部导数（或者如果损失和参数本就跨 Rank 共享，在框架最后那层正统的梯度 `AVG`/`SUM` 再汇总一次），整体等效于<strong>所有有效梯度被硬生生放大了 $$W^k$$ 倍</strong>！例如 $$W=64$$ 卡时多调用 1 次相当于梯度突增 $$64\times$$，多调用 2 次就是 $$4096\times$$！
+
+  - <strong>情景二（对标量 `loss` 误执行 `dist.all_reduce(..., op=ReduceOp.AVG)` 再让 DDP 做梯度平均）</strong>：常见另一种极隐蔽误操作——有人想“提前看看全局均值 Loss”而忘了套 `torch.no_grad()` 或 `.detach()`！假设各 Rank 拥有独立样本 $$\ell_r$$，调用了可微的 `loss = avg(loss_1, ..., loss_W)`：因为 $$\ell_j$$ 属于其他进程的计算图、在当前进程只有常量值而无梯度依赖，当前 Rank $$r$$ 求导只能穿过自己那 $$\frac{1}{W}\ell_r$$ 项得到 $$\frac{1}{W}\nabla\ell_r$$；接着 DDP/FSDP 在梯度上又做一次标准全局平均，最终所有卡得到的有效梯度缩水成了真实值的 $$\mathbf{1/W}$$！
+
+### 深度后果拆解：从 SGD 到 AdamW 到底会坏在哪里？
+
+很多人背八股文时只回答“Adam 具有尺度不变性（Scale Invariance），所以乘以 $$W$$ 没关系”——<strong>这是彻底错误的半瓶水结论！</strong> 请按以下五层剖析真实后果：
+
+1.  <strong>如果是 SGD（直接炸裂或瘫痪）</strong>：SGD 更新 $$\theta \leftarrow \theta - \eta \cdot c \cdot \bar{g}$$，梯度放大 $$W^k$$ 倍完全等价于学习率飙升 $$W^k$$ 倍（瞬间 NaN 发散）；缩水 $$1/W$$ 则训练彻底停滞。
+
+2.  <strong>AdamW 的“伪尺度不变性”四大致命破绽</strong>：
+
+      虽然理论上若在训练第一天就永远固定将纯梯度乘上常数 $$c$$、且 $$\epsilon=0$$、且没有其他约束时，Adam 比率 $$\frac{\hat{m}_t}{\sqrt{\hat{v}_t}} = \frac{c\cdot \hat{m}_t}{\sqrt{c^2 \cdot \hat{v}_t}}$$ 似乎能约去 $$c$$；但在真实大模型 RL 工程中这四个假设<strong>全部破碎</strong>：
+
+      - <strong>破绽 A：全局梯度裁剪（`clip_grad_norm_`）完全锁死方向与幅度！</strong> 大模型训练标配在 `step()` 前按全局 $$\ell_2$$ 范数上限 $$\tau=1.0$$ 裁剪梯度。一旦梯度被多 All-Reduce 放大 $$64\times$$ 或 $$4096\times$$，原本 $$\|g\| = 0.3$$（不裁剪、保留完整相对大小信息）的精细更新也会爆涨到 $$20\sim 1200 \gg 1.0$$，导致<strong>每一步梯度被粗暴削平、丧失原本不同 Step 间的真实曲率比例</strong>，甚至触发内部混合精度 AMP GradScaler 误判为 `inf` 并持续跳过优化器更新！
+
+      - <strong>破绽 B：FP16 / BF16 数值溢出与 $$\epsilon$$ 掩盖失效</strong>：放大 $$W^k$$ 倍极易在 BF16/FP16 中间反向激活梯度中直接冲穿动态范围产生 `NaN`；反之若因误用 `AVG` 导致梯度缩小为 $$1/W$$（例如从 $$10^{-5}$$ 缩至 $$10^{-7}$$），当尺度接近或小于 Adam 超参 $$\epsilon = 10^{-8}$$ 时，分母 $$\sqrt{v_t} + \epsilon$$ 被常数 $$\epsilon$$ 主导，<strong>尺度不变性瞬间失效，步长严重塌缩、训练几乎停摆</strong>，同时解耦权重衰减 $$-\eta\lambda\theta$$ 相对有效信号权重失真（模型权重被强行缩向零）！
+
+      - <strong>破绽 C：动量统计瞬态失配（若发生在训练中途）</strong>：如果在某个分支（例如偶尔触发长尾或混合某一步）比平时多做了 1 次 All-Reduce，该步分子 $$m_t$$ 陡增 $$W$$ 倍而分母平方根 $$\sqrt{v_t}$$ 还记着前几十步的温和历史尺度，造成该步参数猛烈冲出局部最优谷！
+
+      - <strong>破绽 D：跨损失项与序列长度样本不均衡</strong>：在 RL（PPO/GRPO）中我们通常有多项加权损失 $$\mathcal{L}_{\text{total}} = \mathcal{L}_{\text{pg}} + \beta \mathcal{L}_{\text{KL}} + \gamma \mathcal{L}_{\text{aux}}$$，或者在部分 Rank 触发条件分支（例如只有某些 Rank 分到的样本触发过长惩罚/MoE Aux）。如果仅对其中某一分支多做了 All-Reduce，多目标权重系数 $$\beta, \gamma$$ 直接错位 $$W$$ 倍，算法彻底跑偏！
+
+3.  <strong>若是纯脱离计算图的监控指标被误操作</strong>：就算只是忘了在日志统计里处理而多次对纯统计变量 `loss.detach()` 做了 All-Reduce，虽然不直接毒害模型权重梯度，却会让整个 Loss 监控面板、KL 熔断阈值看门狗、ProRL 报警器和早停逻辑全部失效（看着 Loss 暴涨百倍或归零，引发工程师误判调参）。
+
+{% hint style="danger" %}
+**常见误区**
+
+记住分布式统计与日志打印的黄金铁律：<strong>一切仅用于日志上报、监控绘图与动态采样的统计值（如 `logging_loss`、`mean_kl`），在传入 `dist.all_reduce` 前必须强制调用 `.detach()`（或包裹在 `with torch.no_grad():` 中）！</strong> 且在 FSDP / DeepSpeed 环境下，严禁用户自己手写跨进程梯度缩放后又交由框架重复平均。
+
+{% endhint %}
+
+## 核心问题 I10：MoE 的 EP（Expert Parallelism）对吞吐的影响
+
+当 MoE 模型总参数达到 $$671\text{B}\sim 1.6\text{T}$$（包含数百个局部细粒度专家）时，单张显卡显存根本装不下全部专家，于是必须引入<strong>专家并行（Expert Parallelism, EP）</strong>——将不同编号的专家权重分散放置在不同的 GPU Rank 上，Token 经 Router 选中后通过 `All-to-All`（Dispatch 与 Combine）跨卡发送并取回计算结果。EP 对 RL 系统总体吞吐（Tokens/s/GPU）是一把鲜明的双刃剑（表 10.1）：
+
+**表 10.1　MoE 专家并行（EP）对 RL 训练与推理吞吐的双重影响机制**
+
+| 影响维度 | 正向吞吐收益（提升吞吐） | 负向吞吐瓶颈（拉低吞吐） |
+| :--- | :--- | :--- |
+| 显存与批并发规模 | 单卡仅持有 $$N_E / \text{EP}$$ 比例的专家，极大释放 HBM 空间，使 Rollout 与 Training 都能开出<strong>数倍大的 Batch Size</strong>，显著提升矩阵乘 GEMM 算术强度 | 跨机过大 EP（如 EP64）导致每卡驻留专家过少，单卡局部算力碎片化（Group GEMM 每块矩阵过小），GPU 利用率下滑 |
+| Attention vs FFN 解耦 | 支持 <strong>Attention DP + MoE EP</strong>：Decode 阶段不必像 TP 那样每张卡重复存一份或多路频繁 Sync KV，极大降低全局显存与通信冗余 | 每一层 MoE 前后需要<strong>两次全局同步性格极强的 `All-to-All`（Dispatch + Combine）</strong>，在跨机 RDMA 网络延迟下极其刺眼 |
+| 动态负载与尾延迟 | 引入 Aux-Loss-Free 动态偏置或冗余热点专家复制（EPLB）后可平滑吃满多卡 | <strong>Load Imbalance Straggler（木桶效应）</strong>：若少数热点专家被路由集中，对应那张卡计算暴涨 $$3\times$$，其余 $$\text{EP}-1$$ 张卡全部原地空转干等！ |
+| RL 场景独有冲击 | 结合 <strong>DeepEP + 双微批乒乓（Dual-Batch Overlap）</strong> 与训练端计算重叠后，大 EP 能线性加速千亿级 Rollout 与训练 | 训练阶段<strong>变长序列叠加 Token-Drop 风险</strong>：一旦为了保吞吐设置固定 Capacity Factor 丢弃超额 token，RL 策略梯度出现有偏截断；而关闭 Drop（Dropless Megablocks）在极偏分布下又可能瞬间打爆热点卡显存！ |
+
+{% hint style="success" %}
+**和系统与工程的联系**
+
+实战调优 EP 的两条经验法则：
+
+1.  <strong>机内优先（NVLink 边界）vs 跨机谨慎拓展</strong>：单机 8 卡 NVLink 带宽高达 $$900\text{ GB/s}$$，EP=8 通信极快；一旦跨出节点走 $$400\text{ Gbps}$$ 网卡，跨机带宽陡降 $$15\times$$ 以上，必须上 <strong>DeepEP IBGDA + 节点分组限制路由（Node-Limited Routing，如 DeepSeek 限制每 Token 最多路由到不超过 $$M$$ 台物理节点）</strong> 与微批异步重叠，否则跨机 `All-to-All` 会直接吃掉超过 $$40\%$$ 的训练/解码时间；
+
+2.  <strong>RL 训练中首选 Dropless MoE（如 GroupedGEMM）+ 周期性负载监控</strong>：不要像部分早期预训练那样粗暴丢弃溢出的 token（Token Dropping），因为 RL 对关键反思节点（`Wait`/`Check`）的梯度敏感度极高，丢失恰好路由撞车的关键 token 会引入严重偏差。
+
+{% endhint %}
+
+## 核心问题 I11：Long Context 下的计算通信重叠与 FSDP 并行
+
+当 Agentic RL 与长思考 CoT 把上下文推向 $$64\text{k}\sim 256\text{k}$$ 甚至 $$1\text{M}$$ tokens 时，单张 GPU 再也放不下单条样本的 Attention 激活值，必须在常规 <strong>FSDP/DP</strong> 之上叠加入 <strong>Context Parallelism（CP / 上下文序列并行）</strong>。二者分别治理“序列激活空间切分”与“模型参数/优化器空间切分”，其计算—通信重叠机理截然不同。
+
+### 维度一：Context Parallelism 三大并行方案与重叠机制
+
+**表 10.2　超长上下文三大序列并行（CP）机制与计算通信重叠对比**
+
+| 方案 | 切分与通信原理 | 计算—通信重叠能力 | 适用边界与短板 |
+| :--- | :--- | :--- | :--- |
+| <strong>Ring Attention</strong> | 各 Rank 持有一个长度 $$S/\text{CP}$$ 的 $$Q, K, V$$ 切片；计算局部 Attention 的同时，<strong>在环上通过异步 P2P 把本地 $$K,V$$ 块送给下家并接收上家一块</strong> | <strong>极强（完全双缓冲流水）</strong>：当单块注意力计算时长 $$\ge$$ P2P 传输一块 KV 的时间（长序列极其满足！），通信几乎 100% 掩盖 | 要求 $$S/\text{CP}$$ 足够长以保计算大于通信；若启用<strong>因果掩码（Causal Mask）</strong>，上三角全 0 会造成严重负载不均，必须做 <strong>Zig-Zag / Striped 负载均衡切片</strong>！ |
+| <strong>DeepSpeed Ulysses</strong> | 利用两次 `All-to-All`，把“按序列维切分（Seq-Parallel）”瞬间转置为“按 Attention Head 维切分（Head-Parallel）”，本地单卡直接跑完整序列长度的 FlashAttention | <strong>较弱（同步阻塞转置）</strong>：FlashAttention 前后必须完整完成 `All-to-All`，需靠分层异步多微批实现微弱重叠；但总通信量极省（$$O(S/N)$$） | 最大并行度<strong>受限于模型 KV Head 数量</strong>！现代模型多用 GQA（如只有 4 或 8 个 KV Head），此时 Ulysses 上限被卡死在 CP=4/8，无法进一步扩展 |
+| <strong>Hybrid USP（混合并行）</strong> | <strong>机内低延迟高带宽层跑 Ulysses，跨机高延层外包 Ring Attention</strong>（如总 CP=16 = 机内 Ulysses 4 $$\times$$ 跨机 Ring 4） | <strong>工业界最优解</strong>：兼顾 Ulysses 低传输总量与 Ring 跨节点流式异步隐藏 | 实现与负载均衡调度逻辑最复杂，需精心设计 Zig-Zag 分块对齐 |
+
+### 维度二：FSDP（FSDP2）的参数并行与通信重叠逻辑
+
+与此同时，负责分片参数、梯度与优化器状态的 <strong>FSDP（Fully Sharded Data Parallel，PyTorch 现代主流为 Per-Parameter DTensor 式的 FSDP2）</strong> 按照精确的交错时间轴把参数通讯藏于前向反向算力中（图 10.2）：
+
+![](assets/s5-01-dist-backprop-moe-lc-2.svg)
+
+*图 10.2　Long-Context 场景下 FSDP 参数预取/梯度归约与 Ring CP 多流并发计算通信重叠时序*
+
+1.  <strong>前向异步预取（Backward/Forward Prefetch Overlap）</strong>：在执行第 $$l$$ 层前向算子前，NCCL 通信流已提前预取好第 $$l+1$$ 层完整参数的 `AllGather`；第 $$l$$ 层算完立刻释放其完整参数片，只留 $$1/\text{FSDP}$$ 切块；
+
+2.  <strong>反向梯度非阻塞归约（ReduceScatter Overlap）</strong>：刚算完第 $$l+1$$ 层的局部梯度，立即向后台通信流丢入该层的 `ReduceScatter`，GPU 计算核心毫不等待直接转身推进第 $$l$$ 层的反向重算和激活导数计算；
+
+3.  <strong>Long Context 与 FSDP 耦合时的特殊调优陷阱</strong>：
+
+      - 当序列非常长（比如单卡切片依然有 $$32\text{k}$$ tokens）时，前向和反向每层 Matrix Multiplication 与 Attention 的纯算力消耗呈平方/线性暴涨，<strong>单层计算时长远远大于参数 `AllGather` 耗时</strong>——这听起来是好事（FSDP 参数通信被轻松彻底掩盖），但千万注意：<strong>如果为了省激活显存全面打开了 Activation Checkpointing，反向传播时每一层又需要重新做一次前向参数 `AllGather`！</strong> 若通信和计算带宽争抢，建议开启 FSDP 的 `reshard_after_forward=False`（对于层数或总参数适中、显存允许的节点保留前向聚合权重直至反向用完）或改用 <strong>Megatron-Core FSDP / Offload 指定层的激活值而非全部重算</strong>。
+
+      - 另外，CP 环形通信流与 FSDP 通信流共享底层 NIC 与 NVLink 总线——如两者并发毫无优先级控制可能发生网卡拥塞反拖慢主算流，现代框架普遍通过不同 CUDA Stream 优先级与分桶阈值（`bucket_cap_mb`）协调带宽。
+
+{% hint style="info" %}
+**Agentic RL 场景差异**
+
+在 Agentic RL 中，多轮任务会产生极端跨度的长度分布（例如同一全局 Batch 里既混着 2 步快手查完直接交卷的 $$1.5\text{k}$$ 样本，又躺着 30 轮代码仓库排查的 $$96\text{k}$$ 巨兽）。此时若采用纯统一大 CP（比如所有节点强制捆绑 CP=8），短样本强行切成每秒仅百 token 的碎片反而导致 CP 通信严重无法掩盖；而现代分布式框架支持 <strong>Dynamic Batching / Length-Bucketed CP Routing</strong>：将短序列送往 CP=1 的多 DP 副本并行吞吐，仅将真正超长轨迹路由至启用 CP=8/16 的专用组进行梯度累加后合并反传！
+
+{% endhint %}
+
+{% hint style="success" %}
+**动手试试：PyTorch 排查“多 All-Reduce Loss”与验证 `no_sync` 语义的最小诊断代码**
+
+```python
+import torch
+import torch.distributed as dist
+
+def safe_logging_reduce(loss_tensor: torch.Tensor) -> float:
+    # 关键点: 上报监控均值必须 .detach()，严禁对带 grad_fn 的 loss 直接 all_reduce!
+    metric = loss_tensor.detach().clone()
+    dist.all_reduce(metric, op=dist.ReduceOp.AVG)
+    return metric.item()
+
+# 正确梯度累加模式 (假设 grad_accum_steps = 4):
+# 仅第 4 步放开 FSDP/DDP 梯度 ReduceScatter/AllReduce
+for micro_step in range(4):
+    ctx = model.no_sync() if micro_step < 3 else contextlib.nullcontext()
+    with ctx:
+        logits_chunked_loss = compute_chunked_grpo_loss(model, batch[micro_step])
+        # 注意: 仅当确定各 rank valid_tokens 完全均衡时简单 / accum_steps;
+        # 变长 RL 序列必须改为 * local_tokens / global_valid_tokens!
+        (logits_chunked_loss / 4).backward()
+optimizer.step()
+optimizer.zero_grad()
+```
+
+{% endhint %}
+
+{% hint style="info" %}
+**本章小结**
+
+  - I7：多机多卡 RL 反向依赖 <strong>Sequence Packing（变长紧凑无填充）+ Token Loss Mask + Chunked CE（防大词表显存炸裂）</strong>，并在 TP/CP/EP/PP/FSDP 五维网络拓扑上按最后 Micro-step 触发高精度梯度聚合。
+
+  - A9：不小心对带计算图的 Loss 多 All-Reduce 几次会导致梯度按集群卡数 $$W^k$$ 暴涨（`SUM`）或被误缩放为 $$1/W$$（可微 `AVG`）。在真实工程中，因为存在全局 `clip_grad_norm_` 方向裁平、混合精度上溢、$$\epsilon$$ 掩盖、解耦 Weight Decay 比例失真以及多目标权重错位，<strong>AdamW 同样会严重崩溃，绝不能指望“Adam 尺度不变性”兜底</strong>！
+
+  - I10：MoE EP 通过分摊巨量专家显著撑大 Batch Size 并支持 Attention DP 解耦，但也引入高频同步 `All-to-All` 通信与专家热点木桶效应；需依靠机内 NVLink、DeepEP 乒乓重叠与 Dropless 路由平稳吞吐。
+
+  - I11：Long Context 通过 CP（Ring 异步藏通信、Ulysses 少通信量、混合 USP 取长补短）拆解长序列激活压力，同时与 FSDP2 的分层预取 `AllGather` 与反向 `ReduceScatter` 协同交错掩盖通信代价。
+
+{% endhint %}
+
+## 思考题与追问
+
+1.  <strong>【I7 原题】</strong> 多机多卡 RL 训练时是如何实现反向传播的？与普通预训练相比多了哪些必须处理的细节？
+
+2.  <strong>【A9 原题】</strong> 在 LLM 训练时，如果不小心多 All-Reduce 了几次 Loss，会发生什么？为什么说“Adam 有自适应方差归一化所以不影响”是极其危险的误解？
+
+3.  <strong>【I10 原题】</strong> MoE 的 EP 对系统吞吐量（Throughput）有什么正反两方面影响？在 RL 场景中如何调优？
+
+4.  <strong>【I11 原题】</strong> Long Context 场景下的 compute-communication overlap 和 FSDP 各自的 parallelism 是如何配合工作的？
+
+## 参考答案、Agentic 对比与追问延伸
+
+1.  <strong>I7 解答</strong>：通过变长 `Sequence Packing` 拼接高离散长度序列、绑定精确 $$0/1$$ `loss_mask`、在末层以 Chunked Cross-Entropy 分块算完 FP32 对数概率并局部反传避免 $$BT\times V$$ OOM，再沿着 TP/CP/EP/PP/FSDP 逆序传播与归约梯度（且仅在最后 Micro-step 解除 `no_sync` 执行全局平均梯度归约）。相比预训练，RL 额外要求全局有效响应 token 归一化、严格剔除 Prompt/Obs 梯度，以及支持 MoE Keep Routing 前向钩子的反向传递。\\
+
+      <strong>Agentic 差异</strong>：Agentic 多轮序列中必须按 Turn 交错掩码（User/Tool 环境返回置 $$0$$，仅 Assistant 思考与工具调用生成段置 $$1$$），且多采用长度分桶（Length-Bucket）调度动态选择 CP 大小避免短轨迹空转。
+
+2.  <strong>A9 解答</strong>：多执行 $$k$$ 次可微 `SUM` 会令梯度陡增 $$W^k$$ 倍，而误用可微 `AVG` 则导致梯度缩水 $$1/W$$。即便优化器是 AdamW，也会通过五条渠道产生剧烈破坏：（1）触发 `clip_grad_norm_` 后梯度矢量被高频截死、破坏步间真实相对强度并极易令 BF16/FP16 中间张量溢出；（2）缩小时梯度跌落到 $$\epsilon$$ 量级导致自适应步长退化失真，Weight Decay 与有效更新比例严重失衡；（3）若非全步骤恒定发生（如分支漏调）会引发一阶/二阶矩瞬态失配冲出优化谷；（4）如果多目标损失（如 Policy vs KL vs Aux Loss）并非等比例同时多归约，各子目标的正则化权重关系直接崩溃；（5）RL 中序列长度不均时进一步扭曲加权分母。\\
+
+      <strong>追问延伸</strong>：如果多 All-Reduce 的只是一个用于 `wandb` 打点的 `.detach()` 后标量变量，模型参数会受影响吗？——模型梯度不会错，但会误导工程师和基于 Loss/KL 的自动监控熔断脚本（如触发错误的 ProRL Reset 或早停）。
+
+3.  <strong>I10 解答</strong>：EP 正向大幅降低了单卡专家参数与优化器占用，腾出显存让 Batch Size 翻倍并允许 Attention 采用不复制 KV 的纯 DP；负向则引入逐层双次全局 `All-to-All` 通信、对网络跨机带宽极为敏感，且极易因少数热点专家过载引发全集群 $$\text{EP}-1$$ 卡等待单卡的负载均衡长尾（以及开启 Token Drop 时破坏 RL 关键反思分叉梯度）。工程调优首选机内高带宽优先配置、DeepEP 异步双微批乒乓掩盖以及 Dropless GroupedGEMM。
+
+4.  <strong>I11 解答</strong>：CP 沿<strong>序列长度维</strong>并行（Ring Attention 借助异步 P2P 环将 KV/梯度通信完全藏在 FlashAttention 分块计算之下，配以 Zig-Zag 解决因果上三角不均；Ulysses 通过双 `All-to-All` 转置成 Head 并行、受限于 KV Head 数量；Hybrid USP 二者兼取），FSDP2 沿<strong>模型参数与状态维</strong>并行（在前向流算第 $$l$$ 层时异步预取第 $$l+1$$ 层参数 `AllGather`，反向算完梯度立刻非阻塞发出 `ReduceScatter`）。两者正交协作，但在超长上下文与激活重算并存时要注意合理管理显存以防重算期间两次 `AllGather` 争抢网卡带宽。
+
+## 延伸阅读
+
+  - Liu, H., et al. <em>Ring Attention with Blockwise Transformers for Near-Infinite Context</em>. ICLR, 2024.
+
+  - Jacobs, S. A., et al. <em>DeepSpeed Ulysses: System Optimizations for Enabling Training of Extreme Long Sequence Transformer Models</em>. 2023.
+
+  - PyTorch Team. <em>PyTorch FSDP2: Per-Parameter DTensor Sharding and Prefetch Overlap</em>. 2024–2025.

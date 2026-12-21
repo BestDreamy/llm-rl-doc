@@ -1,0 +1,66 @@
+\input{preamble}
+
+\title{\Huge\bfseries LLM 强化学习与工程实践讲义\\[0.6em]\large 算法原理、Agentic RL 与大规模分布式 Infra 全景解析}
+\author{LLM-RL-Doc 开源讲义编委会}
+\date{}
+
+\begin{document}
+\frontmatter
+\maketitle
+\tableofcontents
+
+\chapter*{学习路线}
+\addcontentsline{toc}{chapter}{学习路线}
+系统掌握大语言模型强化学习（LLM RL）与 Agentic RL 的数学原理、前沿策略优化算法演进、MoE 训推一致性、推理边界 Scaling 以及大规模分布式训练/推理 Infra。全书穿插 35 道高频深度工程与算法面试问题，并针对每道核心问题给出 Agentic 多轮交互场景下的机制差异与延伸追问。按每周 8--10 小时估算，全书精读与工程实践约需 10--12 周。
+
+\begin{center}
+\begin{tabular}{lll}
+\toprule
+阶段 & 核心主题 & 建议时长 \\
+\midrule
+0. 数学与 RL 基石 & 信息论、KL/MLE、MC/IS、Actor-Critic、Reward 与探索 & 2 周 \\
+1. 偏好对齐与蒸馏 & DPO 隐式奖励与 Reward Hacking、On-Policy Distillation & 1 周 \\
+2. 策略优化算法族 $\star$ & PPO/GRPO 核心机制、Dr.GRPO/DAPO/GSPO/CISPO/SAPO/DPPO/MaxRL/SimKO & 2--3 周 \\
+3. MoE RL 与推理边界 & 训推不一致（R3/TIS/IcePop）、DeepSeek R1$\to$V3.2/V4、ProRL 边界 Scaling & 2 周 \\
+4. 显存、精度与推理服务 & GRPO 显存模型、Offload、INT8/FP8、KV 传输、vLLM vs SGLang & 2 周 \\
+5. 分布式与异步 Infra $\star$ & 多机多卡反向传播、EP/Long-Context 重叠、Batch Invariance、异步/Partial Rollout & 2--3 周 \\
+6. 框架剖析与选型实战 & AReaL vs slime 架构拆解、slime 数据流、五大主流框架选型决策 & 1 周 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+$\star$ 第 2 阶段（策略优化算法族）与第 5 阶段（分布式与异步 Infra）构成 LLM RL 算法—系统协同设计（Co-design）的两大支柱：算法中的每一个剪裁、掩码与散度约束，往往直接对应底层推理/训练引擎之间的数值偏差、显存布局与长尾调度瓶颈。
+
+\mainmatter
+\part{数学基础与强化学习基石}
+\include{chapters/s0-01-math-pg}
+\include{chapters/s0-02-reward-exploration}
+
+\part{偏好对齐与在线蒸馏}
+\include{chapters/s1-01-dpo-opd}
+
+\part{PPO、GRPO 与现代策略优化算法族}
+\include{chapters/s2-01-ppo-grpo}
+\include{chapters/s2-02-grpo-variants}
+
+\part{MoE RL、训推一致性与推理边界 Scaling}
+\include{chapters/s3-01-moe-mismatch}
+\include{chapters/s3-02-reasoning-scaling}
+
+\part{RL 基础设施：显存、精度与推理引擎}
+\include{chapters/s4-01-memory-precision}
+\include{chapters/s4-02-serving-kv-comm}
+
+\part{大规模分布式训练、确定性与异步架构}
+\include{chapters/s5-01-dist-backprop-moe-lc}
+\include{chapters/s5-02-determinism-invariance}
+\include{chapters/s5-03-async-longtail}
+
+\part{主流 RL 框架剖析与工程选型实战}
+\include{chapters/s6-01-slime-areal-arch}
+\include{chapters/s6-02-framework-selection}
+
+\appendix
+\include{chapters/appendix-glossary}
+
+\end{document}

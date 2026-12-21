@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="320" viewBox="0 0 820 320">
+<defs><marker id="arr" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#374151"/></marker></defs>
+<title>Post-GRPO Evolution Map</title>
+<rect width="820" height="320" fill="#ffffff" rx="6"/>
+<rect x="25" y="120" width="165" height="80" rx="8" fill="#f3f4f6" stroke="#4b5563" stroke-width="1.6"/>
+<text x="107.5" y="154.0" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="13" font-weight="700" fill="#111827">GRPO 基线</text>
+<text x="107.5" y="173.0" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="13" font-weight="400" fill="#111827">(暴露四大结构缺陷)</text>
+<rect x="255" y="18" width="540" height="56" rx="8" fill="#eef4ff" stroke="#2563eb" stroke-width="1.6"/>
+<text x="269" y="49.0" text-anchor="start" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="12" font-weight="700" fill="#1f2937">1. 消除长度与难度偏置：Dr.GRPO (去std/去单条长度)、DAPO (Token Mean)</text>
+<line x1="190" y1="160" x2="255" y2="46" stroke="#374151" stroke-width="1.8" marker-end="url(#arr)"/>
+<rect x="255" y="96" width="540" height="56" rx="8" fill="#fff7ed" stroke="#ea580c" stroke-width="1.6"/>
+<text x="269" y="127.0" text-anchor="start" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="12" font-weight="700" fill="#1f2937">2. 放开探索与保高熵梯度：DAPO (Clip-Higher)、CISPO (权重裁剪不断梯度)</text>
+<line x1="190" y1="160" x2="255" y2="124" stroke="#374151" stroke-width="1.8" marker-end="url(#arr)"/>
+<rect x="255" y="174" width="540" height="56" rx="8" fill="#ecfdf5" stroke="#16a34a" stroke-width="1.6"/>
+<text x="269" y="205.0" text-anchor="start" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="12" font-weight="700" fill="#1f2937">3. 粒度匹配与平滑信任域：GSPO (序列级比率)、SAPO (软门控)、DPPO/AReaL</text>
+<line x1="190" y1="160" x2="255" y2="202" stroke="#374151" stroke-width="1.8" marker-end="url(#arr)"/>
+<rect x="255" y="252" width="540" height="56" rx="8" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.6"/>
+<text x="269" y="283.0" text-anchor="start" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="12" font-weight="700" fill="#1f2937">4. 多样性与 pass@k 优化：MaxRL (高阶似然)、SimKO (平滑非对称重分配)</text>
+<line x1="190" y1="160" x2="255" y2="280" stroke="#374151" stroke-width="1.8" marker-end="url(#arr)"/>
+</svg>

@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="320" viewBox="0 0 840 320">
+<defs><marker id="arr" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#374151"/></marker></defs>
+<title>5D Parallel Backprop in RL</title>
+<rect width="840" height="320" fill="#ffffff" rx="6"/>
+<rect x="20" y="24" width="180" height="82" rx="8" fill="#f3f4f6" stroke="#4b5563" stroke-width="1.6"/>
+<text x="110.0" y="50.2" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="700" fill="#111827">1. Sequence Packing</text>
+<text x="110.0" y="67.8" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="400" fill="#111827">变长无填充拼接</text>
+<text x="110.0" y="85.2" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="400" fill="#111827">传入 loss_mask m_t</text>
+<line x1="200" y1="65" x2="225" y2="65" stroke="#374151" stroke-width="1.8" marker-end="url(#arr)"/>
+<rect x="225" y="24" width="180" height="82" rx="8" fill="#eef4ff" stroke="#2563eb" stroke-width="1.6"/>
+<text x="315.0" y="50.2" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="700" fill="#111827">2. 5D 前向重算</text>
+<text x="315.0" y="67.8" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="400" fill="#111827">TP+CP+EP+PP</text>
+<text x="315.0" y="85.2" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="400" fill="#111827">激活检查点省显存</text>
+<line x1="405" y1="65" x2="430" y2="65" stroke="#374151" stroke-width="1.8" marker-end="url(#arr)"/>
+<rect x="430" y="24" width="180" height="82" rx="8" fill="#fff7ed" stroke="#ea580c" stroke-width="1.6"/>
+<text x="520.0" y="50.2" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="700" fill="#111827">3. Chunked FP32 CE</text>
+<text x="520.0" y="67.8" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="400" fill="#111827">分块投影算 logp</text>
+<text x="520.0" y="85.2" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="400" fill="#111827">防 BTxV 爆显存</text>
+<line x1="610" y1="65" x2="635" y2="65" stroke="#374151" stroke-width="1.8" marker-end="url(#arr)"/>
+<rect x="635" y="24" width="180" height="82" rx="8" fill="#ecfdf5" stroke="#16a34a" stroke-width="1.6"/>
+<text x="725.0" y="50.2" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="700" fill="#111827">4. 5D 梯度归约</text>
+<text x="725.0" y="67.8" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="400" fill="#111827">CP 传 dK,dV / EP 反向</text>
+<text x="725.0" y="85.2" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="400" fill="#111827">末步 ReduceScatter</text>
+<rect x="20" y="135" width="795" height="155" rx="8" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.6"/>
+<text x="34" y="179.5" text-anchor="start" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="12" font-weight="700" fill="#1f2937">各分布式维度反向职责与全局同步要点：</text>
+<text x="34" y="197.5" text-anchor="start" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="12" font-weight="400" fill="#1f2937">• TP + SP：AllGather 恢复激活与反向线性层激活梯度 ReduceScatter / AllReduce</text>
+<text x="34" y="215.5" text-anchor="start" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="12" font-weight="400" fill="#1f2937">• CP (Ring / Ulysses)：异步环传 dK, dV 切片或两次 All-to-All 转置 Head 梯度</text>
+<text x="34" y="233.5" text-anchor="start" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="12" font-weight="400" fill="#1f2937">• EP (MoE)：反向 Combine (对应前向 Dispatch) -&gt; 专家反向 -&gt; 反向 Dispatch</text>
+<text x="34" y="251.5" text-anchor="start" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="12" font-weight="400" fill="#1f2937">• DP / FSDP + 梯度累加：前 k-1 微步保持 no_sync 本地累加，末步统一触发全局有效 Token 归一化平均</text>
+</svg>

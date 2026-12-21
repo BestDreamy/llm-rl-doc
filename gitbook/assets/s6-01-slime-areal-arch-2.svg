@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="300" viewBox="0 0 840 300">
+<defs><marker id="arr" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#374151"/></marker></defs>
+<title>slime End-to-End Architecture</title>
+<rect width="840" height="300" fill="#ffffff" rx="6"/>
+<rect x="25" y="34" width="225" height="86" rx="8" fill="#f3f4f6" stroke="#4b5563" stroke-width="1.6"/>
+<text x="137.5" y="62.2" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="700" fill="#111827">1. Rollout Manager</text>
+<text x="137.5" y="79.8" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="400" fill="#111827">拉取 Prompt 组 (x * G)</text>
+<text x="137.5" y="97.2" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="400" fill="#111827">管理 APRIL 过采样调度</text>
+<rect x="305" y="34" width="230" height="86" rx="8" fill="#eef4ff" stroke="#2563eb" stroke-width="1.6"/>
+<text x="420.0" y="62.2" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="700" fill="#111827">2. sgl-router + SGLang</text>
+<text x="420.0" y="79.8" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="400" fill="#111827">Radix 前缀树粘性复用</text>
+<text x="420.0" y="97.2" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="400" fill="#111827">TITO + /abort_request + logp</text>
+<rect x="590" y="34" width="225" height="86" rx="8" fill="#fff7ed" stroke="#ea580c" stroke-width="1.6"/>
+<text x="702.5" y="62.2" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="700" fill="#111827">3. Verifier / Sandbox</text>
+<text x="702.5" y="79.8" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="400" fill="#111827">沙盒编译/数学规则打分</text>
+<text x="702.5" y="97.2" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="400" fill="#111827">产出 R_i 与 0/1 loss_mask</text>
+<rect x="590" y="178" width="225" height="86" rx="8" fill="#fefce8" stroke="#ca8a04" stroke-width="1.6"/>
+<text x="702.5" y="206.2" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="700" fill="#111827">4. Data Buffer</text>
+<text x="702.5" y="223.8" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="400" fill="#111827">动态采样过滤全对/全错</text>
+<text x="702.5" y="241.2" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="400" fill="#111827">计算 GRPO/Reinforce++ 优势</text>
+<rect x="305" y="178" width="230" height="86" rx="8" fill="#ecfdf5" stroke="#16a34a" stroke-width="1.6"/>
+<text x="420.0" y="206.2" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="700" fill="#111827">5. Megatron-LM Actor</text>
+<text x="420.0" y="223.8" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="400" fill="#111827">Karmarkar-Karp 均衡打包</text>
+<text x="420.0" y="241.2" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="400" fill="#111827">5D 并行 + 分块 FP32 Loss</text>
+<rect x="25" y="178" width="225" height="86" rx="8" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.6"/>
+<text x="137.5" y="206.2" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="700" fill="#111827">6. Bucket Weight Sync</text>
+<text x="137.5" y="223.8" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="400" fill="#111827">Flattened 张量连续打桶</text>
+<text x="137.5" y="241.2" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="400" fill="#111827">CUDA IPC / NCCL 秒级刷新</text>
+<line x1="250" y1="77" x2="305" y2="77" stroke="#374151" stroke-width="1.8" marker-end="url(#arr)"/>
+<line x1="535" y1="77" x2="590" y2="77" stroke="#374151" stroke-width="1.8" marker-end="url(#arr)"/>
+<line x1="702" y1="120" x2="702" y2="178" stroke="#374151" stroke-width="1.8" marker-end="url(#arr)"/>
+<line x1="590" y1="221" x2="535" y2="221" stroke="#374151" stroke-width="1.8" marker-end="url(#arr)"/>
+<line x1="305" y1="221" x2="250" y2="221" stroke="#374151" stroke-width="1.8" marker-end="url(#arr)"/>
+<line x1="137" y1="178" x2="137" y2="120" stroke="#7c3aed" stroke-width="1.8" stroke-dasharray="6 4" marker-end="url(#arr)"/>
+</svg>

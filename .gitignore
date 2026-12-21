@@ -1,0 +1,25 @@
+*.aux
+*.log
+*.out
+*.toc
+*.xdv
+*.fls
+*.fdb_latexmk
+*.synctex.gz
+
+# TikZ externalize 缓存与并行编译中间文件
+tikz-cache/
+*.figlist
+*.makefile
+*.auxlock
+*.dpth
+*.md5
+
+# 编译产物由 GitHub Actions 或 release.sh 发布
+讲义.pdf
+llm-rl-notes.pdf
+
+# GitBook 图形中间产物（gitbook/ 本身需提交，供 GitBook Git Sync 使用）
+gitbook-build/
+site/
+__pycache__/

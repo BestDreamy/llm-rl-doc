@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="320" viewBox="0 0 820 320">
+<defs><marker id="arr" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#374151"/></marker></defs>
+<title>DPO Implicit Reward &amp; Hacking</title>
+<rect width="820" height="320" fill="#ffffff" rx="6"/>
+<rect x="25" y="115" width="215" height="90" rx="8" fill="#eef4ff" stroke="#2563eb" stroke-width="1.6"/>
+<text x="132.5" y="145.0" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="12" font-weight="700" fill="#111827">DPO 隐式奖励定义</text>
+<text x="132.5" y="163.0" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="12" font-weight="400" fill="#111827">r = beta log(pi_theta/pi_ref)</text>
+<text x="132.5" y="181.0" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="12" font-weight="400" fill="#111827">驱动 Bradley-Terry 排序</text>
+<rect x="295" y="25" width="495" height="72" rx="8" fill="#fef2f2" stroke="#dc2626" stroke-width="1.6"/>
+<text x="309" y="55.0" text-anchor="start" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="12" font-weight="700" fill="#1f2937">1. 似然同步坍塌 (Likelihood Displacement)：y_w 与 y_l 概率双双暴跌</text>
+<text x="309" y="73.0" text-anchor="start" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="12" font-weight="400" fill="#1f2937">-&gt; 对策：NLL 正则项 + SimPO / IPO</text>
+<line x1="240" y1="160" x2="295" y2="61" stroke="#374151" stroke-width="1.8" marker-end="url(#arr)"/>
+<rect x="295" y="122" width="495" height="72" rx="8" fill="#fff7ed" stroke="#ea580c" stroke-width="1.6"/>
+<text x="309" y="152.0" text-anchor="start" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="12" font-weight="700" fill="#1f2937">2. 长度偏置刷分 (Length Hacking)：盲目拉长废话迎合 BT 偏好</text>
+<text x="309" y="170.0" text-anchor="start" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="12" font-weight="400" fill="#1f2937">-&gt; 对策：SimPO 长度归一化 + SimKO / 长度惩罚</text>
+<line x1="240" y1="160" x2="295" y2="158" stroke="#374151" stroke-width="1.8" marker-end="url(#arr)"/>
+<rect x="295" y="219" width="495" height="72" rx="8" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.6"/>
+<text x="309" y="249.0" text-anchor="start" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="12" font-weight="700" fill="#1f2937">3. 离线分布漂移 OOD：无法修正自身新犯的错误</text>
+<text x="309" y="267.0" text-anchor="start" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="12" font-weight="400" fill="#1f2937">-&gt; 对策：Iterative Online DPO + 在线蒸馏 OPD</text>
+<line x1="240" y1="160" x2="295" y2="255" stroke="#374151" stroke-width="1.8" marker-end="url(#arr)"/>
+</svg>

@@ -1,0 +1,97 @@
+% 公共导言区：main.tex 和各章单独测试共用
+\documentclass[11pt,a4paper,fontset=none,openany]{ctexbook}
+\setCJKmainfont{Noto Serif CJK SC}[BoldFont=Noto Sans CJK SC Bold]
+\setCJKsansfont{Noto Sans CJK SC}
+\setCJKmonofont{Noto Sans Mono CJK SC}
+% Latin Modern Mono 没有粗体，用伪粗体让 \textbf{\code{...}} 真正加粗
+\setmonofont{Latin Modern Mono}[BoldFont=*, BoldFeatures={FakeBold=2}]
+
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{amsmath,amssymb,bm}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{tabularx}
+\usepackage{longtable}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{graphicx}
+\usepackage{tikz}
+\usetikzlibrary{positioning,calc,decorations.pathreplacing,arrows.meta,shapes,patterns,fit,backgrounds,matrix,bending,chains,external}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+\usepackage{listings}
+\usepackage[most]{tcolorbox}
+\usepackage[hidelinks]{hyperref}
+
+\setlist{nosep}
+\renewcommand{\arraystretch}{1.25}
+\graphicspath{{figures/}}
+\raggedbottom
+\renewcommand{\topfraction}{0.85}
+\renewcommand{\bottomfraction}{0.75}
+\renewcommand{\textfraction}{0.10}
+\renewcommand{\floatpagefraction}{0.70}
+\setcounter{topnumber}{3}
+\setcounter{bottomnumber}{2}
+\setcounter{totalnumber}{4}
+
+% 代码：\begin{lstlisting}[language=Python] ... \end{lstlisting}
+\lstset{
+  basicstyle=\ttfamily\small,
+  keywordstyle=\color{blue!70!black}\bfseries,
+  commentstyle=\color{green!45!black},
+  stringstyle=\color{red!60!black},
+  numbers=left, numberstyle=\tiny\color{gray}, numbersep=6pt,
+  frame=single, rulecolor=\color{gray!50}, backgroundcolor=\color{gray!4},
+  breaklines=true, columns=fullflexible, keepspaces=true,
+  showstringspaces=false, tabsize=2,
+}
+\lstdefinelanguage{YAML}{
+  morekeywords={true,false,null,actor,rollout,ref,critic,reward,algorithm,trainer,data,kl_loss_coef,clip_ratio,group_size},
+  sensitive=false,
+  morecomment=[l]{\#},
+  morestring=[b]",
+  morestring=[b]',
+}
+
+% 方框（shield externalize 防止 tcolorbox 自身被外置拆分，保留 breakable 跨页）
+\tcbset{shield externalize}
+\newtcolorbox{goal}{colback=blue!4,colframe=blue!50!black,fonttitle=\sffamily\bfseries,title=本课目标,breakable}
+\newtcolorbox{engineering}{colback=green!4,colframe=green!40!black,fonttitle=\sffamily\bfseries,title=和系统与工程的联系,breakable}
+\newtcolorbox{agentic}{colback=teal!4,colframe=teal!55!black,fonttitle=\sffamily\bfseries,title=Agentic RL 场景差异,breakable}
+\newtcolorbox{keypoint}{colback=orange!6,colframe=orange!70!black,fonttitle=\sffamily\bfseries,title=关键点,breakable}
+\newtcolorbox{summary}{colback=gray!6,colframe=gray!60!black,fonttitle=\sffamily\bfseries,title=本章小结,breakable}
+\newtcolorbox{casestudy}[1][]{colback=purple!4,colframe=purple!50!black,fonttitle=\sffamily\bfseries,title={案例#1},breakable}
+\newtcolorbox{tryit}[1][]{colback=cyan!4,colframe=cyan!40!black,fonttitle=\sffamily\bfseries,title={动手试试#1},breakable}
+\newtcolorbox{pitfall}{colback=red!4,colframe=red!50!black,fonttitle=\sffamily\bfseries,title=常见误区,breakable}
+
+% TikZ 外置缓存：全书与单章 \includeonly 共享按章节命名的 PDF 缓存
+\ifdefined\DISABLETIKZEXT\else
+  \tikzexternalize[prefix=tikz-cache/, up to date check=md5]
+  \ifdefined\TIKZLISTANDMAKE
+    \tikzset{external/mode=list and make}
+  \fi
+  \tikzset{
+    external/system call={xelatex -8bit \tikzexternalcheckshellescape -halt-on-error -interaction=batchmode -jobname "\image" "\string\def\string\tikzexternalrealjob{讲义}\ifdefined\EXTINCLUDEONLY\string\includeonly{\EXTINCLUDEONLY}\fi\string\input{main}"}
+  }
+  \makeatletter
+  \let\orig@include\@include
+  \def\@include#1 {%
+    \filename@parse{#1}%
+    \edef\tikz@chap@figname{\filename@base-fig-}%
+    \expandafter\tikzsetfigurename\expandafter{\tikz@chap@figname}%
+    \orig@include#1 %
+  }
+  \makeatother
+\fi
+
+% 长标识符可在下划线后换行，避免冲出页边距
+\DeclareRobustCommand{\code}[1]{\texttt{\begingroup\def\_{\textunderscore\allowbreak}#1\endgroup}}
+\pdfstringdefDisableCommands{\def\code#1{#1}}
+\newcommand{\ok}{\textcolor{green!50!black}{\checkmark}}
+\newcommand{\bad}{\textcolor{red!70!black}{$\times$}}
+\DeclareMathOperator*{\argmax}{arg\,max}
+\DeclareMathOperator{\clip}{clip}
+\newcommand{\E}{\mathbb{E}}
+\newcommand{\KL}{D_{\mathrm{KL}}}
+\newcommand{\TV}{D_{\mathrm{TV}}}

@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="270" viewBox="0 0 820 270">
+<defs><marker id="arr" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#374151"/></marker></defs>
+<title>FSDP + CP Compute-Communication Overlap</title>
+<rect width="820" height="270" fill="#ffffff" rx="6"/>
+<text x="410" y="26" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="13.5" font-weight="700" fill="#111827">Long-Context 下 FSDP 分层预取/归约与 Ring CP 多流并发计算通信重叠</text>
+<text x="115" y="87" text-anchor="end" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="12" font-weight="700" fill="#111827">Compute 流</text>
+<text x="115" y="153" text-anchor="end" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="12" font-weight="700" fill="#111827">FSDP 通信流</text>
+<text x="115" y="219" text-anchor="end" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="12" font-weight="700" fill="#111827">CP 通信流</text>
+<rect x="135" y="60" width="150" height="44" rx="8" fill="#eef4ff" stroke="#2563eb" stroke-width="1.6"/>
+<text x="210.0" y="84.8" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="400" fill="#111827">Layer L Fwd</text>
+<rect x="298" y="60" width="150" height="44" rx="8" fill="#eef4ff" stroke="#2563eb" stroke-width="1.6"/>
+<text x="373.0" y="84.8" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="400" fill="#111827">Layer L+1 Fwd</text>
+<rect x="478" y="60" width="150" height="44" rx="8" fill="#eef4ff" stroke="#2563eb" stroke-width="1.6"/>
+<text x="553.0" y="84.8" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="400" fill="#111827">Layer L+1 Bwd</text>
+<rect x="642" y="60" width="150" height="44" rx="8" fill="#eef4ff" stroke="#2563eb" stroke-width="1.6"/>
+<text x="717.0" y="84.8" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="400" fill="#111827">Layer L Bwd</text>
+<rect x="135" y="126" width="145" height="44" rx="8" fill="#fff7ed" stroke="#ea580c" stroke-width="1.6"/>
+<text x="207.5" y="150.8" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="400" fill="#111827">AG(Layer L+1)</text>
+<rect x="298" y="126" width="145" height="44" rx="8" fill="#fff7ed" stroke="#ea580c" stroke-width="1.6"/>
+<text x="370.5" y="150.8" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="400" fill="#111827">AG(Layer L+2)</text>
+<rect x="478" y="126" width="145" height="44" rx="8" fill="#fff7ed" stroke="#ea580c" stroke-width="1.6"/>
+<text x="550.5" y="150.8" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="400" fill="#111827">AG(L) + RS(L+1)</text>
+<rect x="642" y="126" width="145" height="44" rx="8" fill="#fff7ed" stroke="#ea580c" stroke-width="1.6"/>
+<text x="714.5" y="150.8" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="400" fill="#111827">RS(Layer L)</text>
+<rect x="135" y="192" width="140" height="44" rx="8" fill="#ecfdf5" stroke="#16a34a" stroke-width="1.6"/>
+<text x="205.0" y="216.8" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="400" fill="#111827">Ring P2P K,V</text>
+<rect x="298" y="192" width="140" height="44" rx="8" fill="#ecfdf5" stroke="#16a34a" stroke-width="1.6"/>
+<text x="368.0" y="216.8" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="400" fill="#111827">Ring P2P K,V</text>
+<rect x="478" y="192" width="140" height="44" rx="8" fill="#ecfdf5" stroke="#16a34a" stroke-width="1.6"/>
+<text x="548.0" y="216.8" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="400" fill="#111827">P2P dK, dV</text>
+<rect x="642" y="192" width="140" height="44" rx="8" fill="#ecfdf5" stroke="#16a34a" stroke-width="1.6"/>
+<text x="712.0" y="216.8" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="400" fill="#111827">P2P dK, dV</text>
+</svg>

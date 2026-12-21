@@ -1,0 +1,232 @@
+\chapter{Reward 体系设计与探索机制}
+
+\begin{goal}
+\begin{itemize}
+  \item 系统掌握不同 LLM RL 场景（RLHF、RLVR、Rubric 自评、PRM/ORM 与 Agentic 多轮交互）的 Reward 设计原则与防作弊（Anti-Hacking）机制；
+  \item 理解 Potential-Based Reward Shaping（PBRS）的最优策略不变性及其在长程稀疏奖励中的工程价值；
+  \item 对比 RL 训练期探索（Entropy、Clip-Higher、组采样）与测试期扩展（Test-Time Scaling：$\text{pass@}k$、$\text{maj@}k$、Tree Search 与 Reasoning Effort）的底层机制与协同关系。
+\end{itemize}
+\end{goal}
+
+如果说策略梯度算法是 RL 的“引擎”，那么 Reward 就是“方向盘”，而 Exploration（探索）则是防止模型早熟陷入局部最优的“燃料”。大量线上 RL 实验崩盘并非源自优化器 Bug，而是源于 Reward 漏洞被策略暴力放大（Reward Hacking），或是策略熵过早坍缩导致探索枯竭。本章系统梳理不同场景下的 Reward 工程设计，并辨析训练期与测试期两大探索维度的异同。
+
+\section{不同 RL 场景的 Reward 设计范式}
+\label{s0-02:sec-reward}
+
+根据任务反馈信号的可验证性与交互轮次，LLM RL 的 Reward 设计可归纳为五大主流场景（图~\ref{s0-02:fig-reward-tax}）。
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[
+  box/.style={draw, rounded corners, minimum width=2.45cm, minimum height=1.25cm, align=center, font=\footnotesize, fill=#1},
+  >=Stealth]
+  \node[box=blue!8] (rlhf) at (0,0) {\textbf{RLHF 对齐}\\Bradley-Terry RM\\易受长度/讨好偏置};
+  \node[box=green!10] (rlvr) at (2.8,0) {\textbf{RLVR 可验证}\\规则解析 + 沙箱单测\\高信噪比、防捷径};
+  \node[box=purple!8] (rubric) at (5.6,0) {\textbf{Rubric / 自评}\\多维检查表清单\\DeepSeek-V4 路线};
+  \node[box=orange!10] (prm) at (8.4,0) {\textbf{ORM vs PRM}\\终局判分 vs 步级打分\\PRM 难界定与易作弊};
+  \node[box=teal!10] (agent) at (11.2,0) {\textbf{Agentic 多轮}\\终局 + PBRS 里程碑\\防刷工具空转};
+\end{tikzpicture}
+\caption{五大典型 LLM RL 场景的 Reward 架构谱系}
+\label{s0-02:fig-reward-tax}
+\end{figure}
+
+\subsection{偏好对齐场景（RLHF）：Reward Model 与 Centering}
+
+对于开放式对话、写作、安全性等没有唯一标准答案的任务，通常基于人类（或强模型）成对偏好数据 $(x, y_w \succ y_l)$ 训练 Bradley-Terry 奖励模型（RM）：
+\[
+\mathcal{L}_{\text{RM}}(\psi) = -\E_{(x, y_w, y_l)}\left[\log \sigma\big(r_\psi(x, y_w) - r_\psi(x, y_l)\big)\right]
+\]
+\textbf{设计要点}：
+\begin{itemize}
+  \item \textbf{长度去偏（Length Debiasing）}：人类标注天然偏爱更长、分点排版更工整的回答，导致 RM 学到“长度即质量”。工程上常用长度惩罚、在训练 RM 时控制正负样本长度匹配，或采用 ODPO/长度归一化约束。
+  \item \textbf{奖励均值居中与裁剪}：Bradley-Terry 损失只约束差值 $r(y_w)-r(y_l)$，对绝对平移不变，因此常增加正则项 $\lambda (r(y_w)+r(y_l))^2$ 将均值锚定在 0 附近，避免跨任务绝对尺度漂移；同时用模型集合（RM Ensemble）惩罚不确定性高的 OOD 区域。
+\end{itemize}
+
+\subsection{可验证推理场景（RLVR）：数学、代码与格式约束}
+
+在数学竞赛（AIME/MATH）、代码生成（LiveCodeBench/CF）、形式化证明（Lean4）等任务中，\textbf{基于规则与沙箱的确定性验证器（Verifiable Rewards）}替代了神经网络 RM（DeepSeek-R1-Zero 证明了其威力）：
+\begin{itemize}
+  \item \textbf{复合奖励设计}：常用 $R = R_{\text{acc}} + \alpha R_{\text{format}}$，其中核心正确性 $R_{\text{acc}} \in \{0, 1\}$（如 SymPy 等价性比对或通过全部隐藏单元测试），格式奖励 $R_{\text{format}}$（如检查 \code{<think>...</think>} 与 \code{\\boxed\{...\}} 是否合规）通常设定极小权重（如 $\alpha \le 0.1$），或者采用\textbf{门控乘性设计} $R = R_{\text{acc}} \cdot \mathbb{I}[\text{format valid}]$。
+  \item \textbf{严格反作弊}：严禁模型在代码任务中输出“读取测试文件”“修改 \code{assert}”“硬编码样例返回值”或“输出 \code{sys.exit(0)}”；数学验证器需剥离纯符号恒等变形漏洞（如直接把原题表达式抄进 \code{\\boxed\{\}} 让 SymPy 化简相等！）。
+\end{itemize}
+
+\begin{pitfall}
+若将格式奖励权重 $\alpha$ 设得过高，且前期正确率 $R_{\text{acc}} \approx 0$，策略会迅速学会“只完美套用格式模板、胡乱猜一个极短答案”，用极低风险收割稳定的格式分，反而丧失深层推理动力。
+\end{pitfall}
+
+\subsection{开放复杂推理与 Rubric 自评（DeepSeek-V4 路线）}
+
+在科研综述、复杂多约束指令遵循、开放式工程设计等“难以用单一正则或单测判分，但又嫌传统标量 RM 过于黑盒”的场景中，\textbf{Rubric-Guided Reward（评分细则清单）}成为 2025--2026 年的核心演进：
+\begin{itemize}
+  \item 为每个 Prompt 自动合成或人工编写若干可独立核验的二值/分档子条目（Checklist / Rubrics），例如“是否显式处理边界条件”“是否给出时间复杂度推导”“是否满足字数/禁用词约束”；
+  \item 由 Judge 模型（或像 DeepSeek-V4 一样由 Actor 自身按结构化 Rubric 执行 Self-Judging）逐项打分再加权汇总。相比单一标量打分，Rubric 把黑盒偏好分解为低方差、可审计的结构化约束，大幅抑制表面讨好型作弊。
+\end{itemize}
+
+\subsection{过程奖励（PRM）vs 终局奖励（ORM）}
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{l X X}
+\toprule
+维度 & ORM（Outcome Reward Model / Verifier） & PRM（Process Reward Model） \\
+\midrule
+监督粒度 & 仅在轨迹结束（EOS）给一个总分 & 对思维链的每一步 $z_k$ 给出中间正确性打分 \\
+信用分配 & 粗粒度（整条路径同奖同罚，正确路径里的废话也被奖励） & 细粒度（能精确定位到从第几步开始算错） \\
+工程痛点 & 需要更大样本量或更长训练才能洗掉冗余废话 & \textbf{步骤切分边界模糊、MC Rollout 标定算力极大、极易被策略针对性 Hacking} \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+DeepSeek-R1 技术报告明确指出，大规模 RL 实践中放弃了神经 PRM（与蒙特卡洛树搜索 MCTS），原因在于通用推理的“单步正确性”极难定义，且一旦引入参数化 PRM，模型会迅速学会迎合 PRM 的表面步骤特征（比如不断重复看似严谨的过渡句）来刷中间分，形成严重的 Reward Hacking。
+
+\subsection{多轮 Agentic 场景的 Reward 与 PBRS}
+
+在工具调用、代码库修复（SWE）、GUI/浏览器操作等 Agentic RL 场景中，单条轨迹长达数十轮交互、消耗海量沙箱 I/O，纯靠第 $N$ 轮终局 $0/1$ 奖励往往导致冷启动失败（前几千步几乎全错、梯度的信噪比为零）。工程上需要结合\textbf{过程里程碑奖励}，但直接乱加中间奖励极易破坏最优策略（例如给“调用搜索工具 +0.1”，模型就会无限循环调搜索而不回答！）。
+
+解决此问题的理论基石是 \textbf{Potential-Based Reward Shaping（PBRS，基于势能的奖励塑形）}（Ng et al., 1999）：
+\begin{keypoint}
+定义状态势能函数 $\Phi(s)$（例如在编程 Agent 中，$\Phi(s)$ 表示当前通过的单元测试比例或编译错误消除度）。将每步塑形奖励定义为：
+\[
+F(s_t, a_t, s_{t+1}) = \gamma \Phi(s_{t+1}) - \Phi(s_t)
+\]
+对于任何有限或折扣无限视野 MDP，在原奖励基础上叠加 $F$（即 $r'_t = r_t + F$），\textbf{最优策略集合严格不变}！因为在任意闭合或从同一起点到终点 $s_T$ 的轨迹上，塑形项构成伸缩求和（Telescoping Sum）：
+\[
+\sum_{t=0}^{T-1} \gamma^t F(s_t, a_t, s_{t+1}) = \gamma^T \Phi(s_T) - \Phi(s_0)
+\]
+当 $\gamma=1$ 且终态势能 $\Phi(s_T)=0$（或吸收态统一归零）时，总回报增量恒为零：模型无法通过“来回刷中间状态（先破坏再修复）”白嫖分数！
+\end{keypoint}
+
+\subsection{算例 2：直接加中间奖 vs PBRS 抗作弊验证}
+假设某修复 Bug 的 Agent 初始有 2 个报错（状态 $s_0$，通过率 $0\%$），完全修复得终局奖 $+1.0$。
+\begin{itemize}
+  \item \textbf{错误设计（非势能奖励）}：每“消除 1 个报错”奖励 $+0.3$，引入报错不扣分。Agent 如果先修好 1 个报错（$+0.3$），再故意把某行改坏再修好，循环 5 次就能刷出 $+1.5$，比真正做完任务还高！
+  \item \textbf{PBRS 设计}：设 $\Phi(s) = 0.5 \times \text{已修复比率}$（$\gamma=1$）。首次修好 1 个报错，$F = 0.25 - 0 = +0.25$；若故意改坏，$F = 0 - 0.25 = -0.25$；再修好，$F = +0.25$。来回折腾总净收益严格为 $0$，彻底堵死刷分漏洞，同时又给正确的前进方向提供了即时正反馈。
+\end{itemize}
+
+\section{RL Training 与 Test-Time Scaling 的探索机制对比}
+\label{s0-02:sec-exploration}
+
+“探索（Exploration）”在训练期（RL Training）和测试期（Test-Time Scaling）有着截然不同的目标与实现手段，二者又共同决定了模型的上限表现（图~\ref{s0-02:fig-explore}）。
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}
+  \begin{axis}[width=0.76\textwidth, height=5.3cm,
+    xlabel={采样数 $k$（log 刻度示意）}, ylabel={$\text{pass@}k$ 覆盖率 (\%)},
+    xmin=1, xmax=6, ymin=15, ymax=95,
+    xtick={1,2,3,4,5,6}, xticklabels={1,4,16,64,256,1024},
+    grid=major, grid style={gray!22},
+    legend style={at={(0.03,0.97)}, anchor=north west, font=\small}]
+    \addplot[thick, gray!80!black, mark=square*] coordinates {(1,22) (2,40) (3,58) (4,72) (5,82) (6,88)};
+    \addlegendentry{Base / SFT 模型（$\text{pass@1}$ 低，大 $k$ 覆盖广）}
+    \addplot[thick, red!75!black, mark=o] coordinates {(1,56) (2,66) (3,71) (4,74) (5,76) (6,77)};
+    \addlegendentry{熵坍缩的常规 RL（$\text{pass@1}$ 高，大 $k$ 被 Base 反超）}
+    \addplot[thick, blue!75!black, mark=triangle*] coordinates {(1,62) (2,75) (3,83) (4,88) (5,91) (6,93)};
+    \addlegendentry{保持探索边界的 RL（Clip-Higher / MaxRL / ProRL）}
+  \end{axis}
+\end{tikzpicture}
+\caption{不同 RL 训练策略下的 $\text{pass@}k$ 探索曲线对比：熵坍缩会损害测试期扩展潜力}
+\label{s0-02:fig-explore}
+\end{figure}
+
+\subsection{RL 训练期（Training-Time）的探索方式}
+
+训练期探索的目标是：\textbf{在有限的样本预算下，持续发现高回报但当前概率较低的新颖推理子空间，同时更新参数将其内化}。主要机制包括：
+\begin{enumerate}
+  \item \textbf{随机解码与高温采样}：在 Rollout 阶段使用 $\text{temperature} \in [0.8, 1.2]$、$p_{\text{top}} \approx 0.95\sim 1.0$（全词表或宽截断），刻意让策略走入低概率分支；
+  \item \textbf{同组广度并行采样（Group Rollout）}：对每个 Prompt 独立采样 $G$ 条轨迹（如 $G=8\sim 64$），配合 DAPO 的 Dynamic Sampling 剔除全对/全错样本，将算力集中在模型“似会非会”的临界探索边界；
+  \item \textbf{熵维持与非对称剪裁}：使用熵正则奖励 $\alpha H(\pi_\theta)$、Clip-Higher（$\epsilon_{\text{high}} > \epsilon_{\text{low}}$，放宽低概率探索 token 的正向放大上限）、CISPO（不丢弃大比率 token 的梯度）、SimKO（在分叉 token 上做非对称梯度平滑，避免概率全部集中到 Rank-1）以及 ProRL 的周期性 KL Reset 防止老参考模型把策略锁死在初始邻域。
+\end{enumerate}
+
+\subsection{测试期扩展（Test-Time Scaling）的探索方式}
+
+测试期探索的目标是：\textbf{在模型参数 $\theta$ 已经冻结的前提下，通过投入更多推理计算（Inference Compute），把模型分布内部潜在的正确解法“搜出来”或“想清楚”}。主流范式分为并行探索与串行探索两类：
+\begin{enumerate}
+  \item \textbf{并行探索（Parallel Sampling）}：
+    \begin{itemize}
+      \item \textbf{Pass@$k$ 与 Best-of-$N$（BoN）}：独立采样 $N$ 条完整路径，若存在外部硬验证器（如代码单测）直接选过测者，或用 ORM/PRM 打分挑选最高分；单题通过率从 $p$ 跃升至 $\text{pass@}N = 1 - (1-p)^N$。
+      \item \textbf{多数投票（Majority Voting / $\text{maj@}k$）}：无外置验证器时对 $k$ 条路径提取最终答案做众数聚合（或用 PRM 加权投票 Weighted-Maj@$k$）。
+    \end{itemize}
+  \item \textbf{串行探索（Sequential Reasoning Scaling）}：
+    \begin{itemize}
+      \item \textbf{长思维链自发搜索（Sequential CoT）}：经 RL 涌现出“反思（Wait/However）—回溯—多角度验算”的模型，在单条上下文内就能完成串行试错与分支切换，DeepSeek-V4 的 \code{reasoning\_effort = low / high / max} 即直接调控这一串行推理预算；
+      \item \textbf{显式树搜索（MCTS / Beam Search / ToT）}：在步骤节点利用 PRM 或 Value Head 剪枝低潜力的中间分支，并把算力集中到高价值子树。
+    \end{itemize}
+\end{enumerate}
+
+\subsection{训练期探索与测试期扩展的耦合关系}
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{l X X}
+\toprule
+比较维度 & RL Training Exploration & Test-Time Scaling Exploration \\
+\midrule
+参数状态 & 在线更新 $\theta$（把偶然搜到的好路径固化到权重） & 参数 $\theta$ 冻结（只改变上下文分配与搜索拓扑） \\
+核心度量 & 训练熵 $H(\pi_\theta)$、验证集 $\text{pass@1}$ 与大 $k$ 覆盖率保留 & $\text{maj@}k$、$\text{pass@}k$、单位 FLOPs 准确率提升斜率 \\
+常见冲突 & 过度追求 $\text{pass@1}$ 会引发\textbf{熵坍缩}，使生成路径千篇一律 & 若模型在训练期已熵坍缩，测试期采样 $N=64$ 次全撞在同一错解上，BoN 彻底失效 \\
+最优协同 & \multicolumn{2}{X}{训练期采用 MaxRL / SimKO / Clip-Higher 保留高熵分叉节点多样性，测试期用串行自纠错 + 少样本并行投票获得最高能效比} \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\begin{agentic}
+\textbf{Agentic 场景下的多轮探索：状态空间复用与分支搜索}：单轮文本推理的 Test-Time Scaling 只需在 GPU 内存里靠 RadixAttention 共享 Prompt KV Prefix 即可低成本采样 $N=64$ 条路径；但 Agentic 任务的每一步动作都会改变外部文件、数据库或网页 DOM 状态。因此 Agentic 的训练探索与测试期树搜索需要结合\textbf{沙箱快照/写时复制（Copy-on-Write Container / Git Branching）}，才能在关键决策步（Forking Step）展开并行分支探索而互不污染环境。
+\end{agentic}
+
+\begin{summary}
+\begin{enumerate}
+  \item Reward 设计须匹配任务可验证性：RLHF 关注 RM 去偏与居中；RLVR 依赖严格沙箱与防正则漏洞；开放复杂任务走向 Rubric 检查表与自评；多轮 Agentic 引入 PBRS（$F = \gamma\Phi(s')-\Phi(s)$）可在不改变最优策略的前提下大幅缓解稀疏奖励。
+  \item 神经 PRM 在通用大模型长 CoT RL 中易受步骤划分歧义与 Reward Hacking 困扰，主流大规模推理（如 R1）优先采用客观结果验证器（ORM/Verifier）配合长上下文自反思。
+  \item RL 训练期探索（高温、组采样、Clip-Higher、SimKO、KL Reset）负责“拓宽并固化能力”，Test-Time Scaling（$\text{maj@}k$、BoN、串行反思、树搜索）负责“在推理期充分兑现分布潜力”；训练期发生熵坍缩会直接废掉测试期并行扩展收益。
+\end{enumerate}
+\end{summary}
+
+\section*{思考题与追问}
+\addcontentsline{toc}{section}{思考题与追问}
+
+\begin{enumerate}
+  \item \textbf{【A3 原题】} 不同 RL 场景（RLHF 偏好对齐、RLVR 数学/代码、多轮 Agentic、开放复杂指令）应该如何设计 Reward？如何防止 Reward Hacking？
+  \item \textbf{【A6 原题】} RL training 和 test-time scaling 各自是如何 explore 的？两者之间存在什么冲突与协同？
+\end{enumerate}
+
+\section*{参考答案、Agentic 对比与追问延伸}
+\addcontentsline{toc}{section}{参考答案、Agentic 对比与追问延伸}
+
+\subsection*{第 1 题（A3）：不同 RL 场景应该如何设计 Reward？}
+
+\textbf{核心回答}：Reward 设计的核心原则是“\textbf{贴近真实评价标准、最小化可乘之机（Anti-Hacking）、匹配信用分配粒度}”：
+\begin{itemize}
+  \item \textbf{通用对齐/写作（RLHF）}：Bradley-Terry 偏好 RM + 长度正则/匹配 + 均值归零居中，配合 KL 约束或 RM Ensemble 抑制 OOD 讨好与啰嗦作弊；
+  \item \textbf{数学/代码（RLVR）}：强确定性规则解析或代码单测沙箱作为主奖励（$0/1$ 或部分单测通过率），格式奖权重极小或改用乘性门控，严防读取测试文件或抄原题进答案框；
+  \item \textbf{开放多约束/科研问答}：基于结构化 Rubric（检查表）的精细化 Judge 或 Self-Judging（如 DeepSeek-V4）；
+  \item \textbf{多轮 Agentic}：终局任务成功主奖 + 基于势能差分的 PBRS 中间过程奖（$\gamma\Phi(s_{t+1})-\Phi(s_t)$），确保模型无法通过反复制造错误再修复来刷分。
+\end{itemize}
+
+\begin{itemize}
+  \item \textbf{追问 1：为什么很多团队做数学 RLVR 时不用连续分（例如按步骤打分），非要用二值的 0/1 结果奖？}
+  答：一旦引入神经 PRM 连续步骤分，策略就会找到对抗样本特征去骗 PRM（哪怕最后算错也能拿 0.8 分中间奖），破坏优化纯度；而 0/1 客观验证器不存在梯度骗分空间，虽然需要更大的组采样与长上下文预算，但在规模上去后模型能自发学会更可靠的自我检验。
+  \item \textbf{追问 2：代码 RL 中为什么“通过测试样例比例”比纯 0/1 有时容易被 Hack，有时又很有用？}
+  答：如果测试集里包含 9 个极简边界用例和 1 个核心复杂用例，按比例给分会导致模型专门写 \code{if-else} 骗过前 9 个（拿 0.9 分）而放弃攻克核心逻辑；若要使用比例分，需配合门控（如基础编译与公开用例门槛）或把比例作为 PBRS 势能项并在终局只认全过。
+  \item \textbf{Agentic RL 差异}：Agentic 的 Reward 还必须考虑\textbf{代价与安全惩罚}（如 Token/Turn 预算上限、超额无效重试惩罚、越权命令拦截），以及非稳态环境带来的假阴性（如外部 API 抖动超时），工程上需将环境基础设施异常标记为无效样本（Mask 掉而非当作 $R=0$ 惩罚），避免策略误以为正确调用是错的。
+\end{itemize}
+
+\subsection*{第 2 题（A6）：RL training 和 test-time scaling 各自是如何 explore 的？}
+
+\textbf{核心回答}：RL 训练期探索是在\textbf{参数空间和策略分布}上做动态扩展（高温/宽 top-p 采样、组内 $G$ 条对比、熵惩罚、DAPO Clip-Higher、SimKO 高熵分叉保留、ProRL KL Reset），目的是把潜在高分路径发现出来并通过梯度提高其未来概率；Test-Time Scaling 是在\textbf{参数冻结下用推理算力换准确率}，分为\textbf{并行探索}（多次独立采样做 Best-of-$N$ 或 Majority Voting $\text{maj@}k$）与\textbf{串行探索}（长思维链内部自纠错回溯、Reasoning Effort 预算调节、PRM 引导的 MCTS/Beam Search）。
+
+\begin{itemize}
+  \item \textbf{追问 1：为什么有的模型经过 RL 后 $\text{pass@1}$ 涨了很多，但做 Test-Time Scaling（比如采样 64 次投票或选优）反而比不上基座？}
+  答：因为常规 RL（特别是小学习率、小 $G$、缺乏上界放宽的对称 Clip + 过强 KL/低温度采样）会引起严重的\textbf{熵坍缩（Entropy Collapse）}——模型只把某 1--2 条惯用解法概率推到 0.99。此时 $\text{pass@1}$ 虽高，但采样 64 次全都是几乎一模一样的错误推理（$\text{pass@64} \approx \text{pass@1}$），彻底失去了并行多样性的缩放红利。
+  \item \textbf{追问 2：如何同时提升 $\text{pass@1}$ 与 Test-Time Scaling 的 $\text{pass@}k$？}
+  答：近期提出了多条有效路线：（1）\textbf{MaxRL} 直接优化逼近最大似然的多阶 $\text{pass@}k$ 谐波混合目标，保护低概率难题探索梯度；（2）\textbf{SimKO} 专门在语义分叉高熵 token 上对正样本做 Top-$K$ 标签平滑、对负样本重罚 Rank-1；（3）\textbf{DAPO Clip-Higher} 放宽上界让低概率探索词得以存活。
+  \item \textbf{Agentic RL 差异}：Agentic 场景下的 Test-Time Scaling 很难无脑并行 $N=64$ 次全流程交互（成本与环境并发限制极大），因此更依赖\textbf{环境内串行反思}（根据报错日志自我修补）以及在关键中间状态通过\textbf{容器快照分叉}做局部小宽度树搜索（如在验证测试集前分叉 $k=3\sim 4$ 个补丁候选并直接跑单测选优）。
+\end{itemize}
+
+\section*{延伸阅读}
+\addcontentsline{toc}{section}{延伸阅读}
+\begin{itemize}
+  \item A. Y. Ng, D. Harada, S. Russell. \textit{Policy Invariance Under Reward Transformations: Theory and Application to Reward Shaping}. ICML 1999.
+  \item DeepSeek-AI. \textit{DeepSeek-R1: Incentivizing Reasoning Capability in LLMs via Reinforcement Learning}. arXiv:2501.12948, 2025.
+  \item C. Snell et al. \textit{Scaling LLM Test-Time Compute Optimally can be More Effective than Scaling Model Parameters}. arXiv:2408.03314, 2024.
+\end{itemize}

@@ -1,0 +1,155 @@
+\chapter{确定性训练推理与 Batch Invariance}
+
+\begin{goal}
+\begin{itemize}
+  \item 掌握在 PyTorch 训练端与 SGLang/vLLM 推理端开启严格确定性模式的完整系统开关；
+  \item 破除“GPU 硬件生来随机”与“推理前向里有 \code{atomicAdd}”的常见误区，透彻理解 \textbf{Batch Invariance（批不变性）} 才是控制 \code{temp=0} 确定性的核心物理规律；
+  \item 明确 \code{atomicAdd} 在推理与训练各自处于什么位置，以及为什么指望 \code{atomicAdd} 解决非确定性不仅无效反而会彻底雪上加霜。
+\end{itemize}
+\end{goal}
+
+你在调试 RL 框架或测试代码大模型时，一定遇见过这个令人抓狂的诡异现象：\textbf{明明把随机种子锁死了，采样温度也设为了绝对贪心解码 \code{temperature=0}，为什么相同的一条 Prompt 单独发过去输出的是 A，拼在另外 15 个高并发请求里一起发过去却输出了 B？更致命的是，在 RL 训练中这直接导致推理侧算出的 $\pi_{\text{infer}}$ 与训练侧重算出的 $\pi_{\text{train}}$ 对不上号！} 本章从 Thinking Machines Lab 的著名工程剖析出发，一举揭开 GPU 确定性与批不变性的底层真相。
+
+\section{核心问题 I12：确定性开关、Batch Invariance 与 \code{atomicAdd} 真相}
+\label{s5-02:sec-batch-invariance}
+
+\subsection{第一部分：工程上怎么完整开启确定性模式？}
+
+真正的端到端可复现、强确定性 RL 训练/推理需要在\textbf{框架、算子库、分布式通信与推理引擎四层同时落锁}：
+
+\begin{enumerate}
+  \item \textbf{PyTorch 与 CUDA 底层数学库（训练端核心）}：
+  \begin{itemize}
+    \item 开启全局算子确定性检查：\code{torch.use\_deterministic\_algorithms(True)}（遇到非确定性 Kernel 如部分 \code{scatter\_add} 会直接报错或自动切换确定性路径）；
+    \item 固定 cuBLAS 内部规约工作区以禁用动态竞态拆分：\code{CUBLAS\_WORKSPACE\_CONFIG=:4096:8}；
+    \item 关闭 cuDNN 动态启发式卷积/算子搜索：\code{torch.backends.cudnn.deterministic = True}，\code{torch.backends.cudnn.benchmark = False}；
+    \item 锁死随机数种子（\code{random}, \code{numpy}, \code{torch.manual\_seed}, \code{torch.cuda.manual\_seed\_all}）并禁掉 TensorFloat-32 隐式降精度截断（若求严格同构对齐）。
+  \end{itemize}
+  \item \textbf{NCCL 分布式多卡通信确定性}：在多机多卡环境中，多节点动态选择的通信拓扑树（Ring vs Tree）也会因浮点加法结合律破坏引发千分之一级微小差异，需固定：\code{NCCL\_ALGO=Ring}、\code{NCCL\_PROTO=Simple} 或开启新版 \code{NCCL\_DETERMINISTIC=1}（牺牲少量通信带宽确保归约顺序恒定）；
+  \item \textbf{推理引擎确定性模式（SGLang / vLLM）}：在常规引擎中即使上面全锁死依然会随并发变化而漂移！必须额外开启推理引擎专门重构的 \textbf{Batch-Invariant / Deterministic Inference Mode}（如 SGLang \code{--enable-deterministic-inference} 及配套批不变 FlashAttention/FlashInfer/GEMM 内核与禁用前缀/请求交织扰动），才能真正做到并发请求数不管怎么变，同一条请求逐字吐出完全一致的 Logits。
+\end{enumerate}
+
+\subsection{第二部分：什么是 Batch Invariance，是什么物理机制导致的？}
+
+\textbf{Batch Invariance（批不变性）} 定义如下：\textbf{无论请求 $x$ 是作为 \code{batch\_size=1} 单独进入 GPU 前向计算，还是被 Continuous Batching 与另外 $B-1$ 个任意其它请求混拼成 \code{batch\_size=B} 一起送入 GPU，模型针对请求 $x$ 输出的最终隐藏状态与 Logits 在比特位（Bitwise Exact）上严格相等！}
+
+先打破一个广泛流传的错误谣言：\textbf{“GPU 并行线程执行快慢随机，导致同一批相同数据跑两次前向也会算得不一样。”} Thinking Machines Lab（Horace He 等）指出：事实恰恰相反——\textbf{标准 LLM 推理前向（Matmul、RMSNorm、Attention）在固定不变的输入 Batch 上原本就是 Run-to-Run 高度确定的！}
+
+真正导致 \code{temperature=0} 在线上服务和 RL 训推对比中漂移的元凶，是以下两项底层事实的剧烈碰撞：
+\[
+\textbf{真实非确定性根源} = \underbrace{\text{浮点数非结合律 } (a+b)+c \neq a+(b+c)}_{\text{硬件精度铁律}} \;\times\; \underbrace{\text{随 } B \text{ 动态变阵的 GPU 并行归约树}}_{\text{推理引擎调度特性}}
+\]
+
+当并发批大小 $B$ 随着 Continuous Batching 每步吞吐变化（例如推理期 $B=13$，而训练重算序列打包时 $B_{\text{train}}=1$ 或 $64$），GPU 上三个主力算子都会暗自改变底层的加法累加顺序（图~\ref{s5-02:fig-batch-inv}）：
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[
+  nd/.style={draw, rounded corners, fill=#1, minimum width=2.8cm, minimum height=0.88cm, align=center, font=\footnotesize},
+  >=Stealth]
+  % Top: Non-invariant
+  \node[font=\small\bfseries, red!70!black] at (0, 2.5) {普通批可变核（随 $B$ 改变加法树）};
+  \node[nd=gray!12] (b1) at (-2.3, 1.55) {推理步 $B=13$\\Split-KV 切 4 块归约};
+  \node[nd=gray!12] (b2) at (2.3, 1.55) {重算步 $B=64$\\Split-KV 切 1 块直接累加};
+  \node[nd=red!12] (j) at (0, 0.25) {$(s_1+s_2)+(s_3+s_4) \neq ((s_1+s_2)+s_3)+s_4$\\微小 $\Delta z \sim 10^{-4} \implies$ Argmax 跳词 / MoE 切专家！};
+  \draw[->, thick] (b1.south) -- (j.north west);
+  \draw[->, thick] (b2.south) -- (j.north east);
+
+  % Bottom: Batch-invariant
+  \node[font=\small\bfseries, green!55!black] at (7.4, 2.5) {Batch-Invariant 批不变核};
+  \node[nd=green!10, text width=4.6cm] (fix) at (7.4, 1.55) {无论 $B=1, 13, 64$：\\固定 Split-K 切块尺寸、固定 KV Split 步长与 RMSNorm 固定归约策略};
+  \node[nd=blue!10, text width=4.6cm] (exact) at (7.4, 0.25) {所有样本沿同一严格确定归约树累加\\$\implies$ 比特级完全一致（Bitwise Exact）\\$\implies \pi_{\text{train}} \equiv \pi_{\text{infer}}$ 彻底消灭 Off-policy 噪声};
+  \draw[->, thick] (fix.south) -- (exact.north);
+\end{tikzpicture}
+\caption{非批不变算子因并行切块重排诱发浮漂移的原理与批不变核心解法}
+\label{s5-02:fig-batch-inv}
+\end{figure}
+
+\begin{enumerate}
+  \item \textbf{RMSNorm / LayerNorm（跨特征维归约）}：为喂饱多核 SM（如 H100 有 132 个 SM），当 $B$ 很小时每个 Token 可能占多个并行块做跨核切分归约；当 $B \ge 132$ 时，内核改用“每个线程块单包整行”串行归约，平方和累加次序彻底改写；
+  \item \textbf{Matrix Multiplication（GEMM 的 Split-K 与 Tile 切换）}：矩阵乘计算 $Y = XW$ 时，为了在极小 Batch（比如 $B=1\sim 8$ 解码）下不让大半个 GPU 闲置，cuBLAS/CUTLASS 会启用 \textbf{Split-K / Stream-K}——沿隐层维度 $K$ 拆分成多段并随后合流相加；而到 $B=128$ 时则取消 Split-K 改为数据并行平铺。加法分叉树一换，输出尾数即变；
+  \item \textbf{FlashAttention / FlashDecoding（Split-KV 动态切块）}：当只有几个请求正在解码长上下文时，为并行压榨满所有 SM，Attention Kernel 会把一根长长的 KV Sequence 拆成多个并发 Block（如 \code{num\_splits = 8}）各自算完局部结果与 \code{logsumexp} 后再做最终合并归约；一旦并发请求数涨上去，\code{num\_splits} 立刻回缩为 \code{1} 或 \code{2}！\textbf{哪怕每个请求只与自己的 KV 做交互，同屏一起跑的请求数量变动依然改变了每个请求内部的 KV 归约树！}
+\end{enumerate}
+
+对于自回归长推理（$10000+$ 步），前期在某一敏感词分叉口（或者 MoE 某个极窄 Margin 路由器口）出现仅 $10^{-4}$ 的微弱浮点偏差，就会导致该步采样选词彻底换人（蝴蝶效应），随后整个后半段回答南辕北辙！
+
+\subsection{第三部分：里面到底有没有 \code{atomicAdd}？用 \code{atomicAdd} 能解决吗？}
+
+这是精准分辨工程真功夫的“照妖镜”问题，分两半精确回答：
+\begin{itemize}
+  \item \textbf{1. LLM 常规推理与前向传播里有 \code{atomicAdd} 吗？}
+  \textbf{标准推理前向（Matmul、RMSNorm、FlashAttention）几乎完全不使用 \code{atomicAdd}！} 现代高性能推理核都是高度确定性的分段归约树或共享内存 Reduction。你只在极少数场景会碰见原子加：（a）某些非标或尚未优化的 \textbf{反向传播（Backward）离散散射核}（如 PyTorch 未开启确定性模式时的 \code{index\_add\_}、\code{scatter\_add\_}、Embedding 反向梯度累加，以及早期粗放 MoE Token Scatter Combine 反向）；（b）早期部分未经重构的 PagedAttention/Split-KV 归约原型；
+  \item \textbf{2. 能靠使用 \code{atomicAdd} 来解决 Batch Variance / 非确定性问题吗？}
+  \textbf{绝对不能！不仅解决不了，还会把情况搞得灾难性更糟！} \\
+  原因十分硬核：\textbf{GPU 硬件层面的 \code{atomicAdd} 并不保证多个并行 Warp/Thread Block 到达全局内存控制器的先后排队顺序！} 先到先加、后到后加，而线程块调度又受硬件实时电压温度、显存控制器争用、DRAM 刷新等纯随机物理扰动影响。换言之：
+  \begin{itemize}
+    \item 不用 \code{atomicAdd} 的普通前向至少能做到 \textbf{“同批同序下 100\% 可复现”}（只是随 Batch 变阵而变）；
+    \item 一旦引入 \code{atomicAdd} 来做浮点加法累加，直接把确定性退化成了 \textbf{“哪怕固定同样的 Input、同样的 Batch=1 连续跑两次也会出现不同浮点尾数”的纯随机噪声！}
+  \end{itemize}
+\end{itemize}
+
+\begin{keypoint}
+真正根治 \code{temp=0} 漂移与消除 RL 训推不一致的唯一解，不是 \code{atomicAdd}，而是实现 \textbf{Batch-Invariant Kernels（批不变算子）}：强制所有矩阵乘关闭变长 Split-K、强制 RMSNorm 采用单 Token 确定归约模式、强制 FlashAttention 锁定固定不变的 KV Tile 分块尺寸与固定归约顺序，确保不管当前系统并发是 1 还是 128，任一请求的逐层浮点累加树严格恒定！代价通常仅仅是推理吞吐温和下降约 $10\%\sim 30\%$（在极小批解码下丧失部分 Split-KV 并行度），换来却是 \textbf{$\pi_{\text{train}} \equiv \pi_{\text{infer}}$ 零 Off-Policy 噪声的极致稳定 RL 收敛}。
+\end{keypoint}
+
+\begin{agentic}
+在 Agentic RL 中，确定性尤为致命又极难实现。除上述 GPU 算子批不变性之外，Agent 还要面对\textbf{外部沙盒环境的真实非确定性}（例如联网搜索返回的实时网页变动、并发压力下数据库超时的不同返回码、操作系统文件系统随机分配的临时文件名与 PID）。因此，Agentic RL 的“确定性工程”必须分为\textbf{策略前向层（由 Batch-Invariant Kernel 保障 \code{logp\_infer == logp\_train}，稳住重要采样比例不崩）}与\textbf{环境沙盒层（通过固定随机种子、Mock 确定性环境或容忍环境随机性走稳健 On/Off-Policy 算法）}，切勿混淆这两类不同性质的随机源。
+\end{agentic}
+
+\begin{tryit}[：PyTorch + SGLang 端到端开启确定性推理与验证批不变性]
+\begin{lstlisting}[language=Python]
+import os, torch
+
+# 1. 必须在 import/初始化 CUDA 前设置的分布式与底层确定性环境变量
+os.environ["CUBLAS_WORKSPACE_CONFIG"] = ":4096:8"
+os.environ["NCCL_ALGO"] = "Ring"
+os.environ["NCCL_PROTO"] = "Simple"
+os.environ["NCCL_DETERMINISTIC"] = "1"
+
+torch.use_deterministic_algorithms(True)
+torch.backends.cudnn.deterministic = True
+torch.backends.cudnn.benchmark = False
+
+# 2. 启动 SGLang 推理引擎时开启 Batch-Invariant 批不变推理模式:
+# python -m sglang.launch_server --model-path Qwen/Qwen3-8B \
+#     --enable-deterministic-inference --attention-backend flashinfer
+
+# 3. 验证算子是否满足 Batch Invariance 的黄金单元测试方法:
+# 分别跑 x[0:1] (bs=1) 和 torch.cat([x[0:1], noise_batch], dim=0) (bs=17),
+# 严格断言 out_bs1[0] 与 out_bs17[0] 的 torch.equal(...) == True (零比特误差!)
+\end{lstlisting}
+\end{tryit}
+
+\begin{summary}
+\begin{itemize}
+  \item I12 全面拆解：开启确定性模式需同步配置 PyTorch \code{use\_deterministic\_algorithms} + \code{CUBLAS\_WORKSPACE\_CONFIG} + NCCL 确定通信 + 推理侧 Batch-Invariant 内核。
+  \item 导致 \code{temp=0} 漂移的真实罪魁是\textbf{浮点数非结合律}加上连续批处理引发的\textbf{随 $B$ 变阵归约树（RMSNorm、GEMM Split-K、Attention Split-KV）}。
+  \item 标准推理前向几乎不存在 \code{atomicAdd}（仅散见于未确定化的反向 \code{scatter\_add} 等少数核），且 \code{atomicAdd} 因硬件调度顺序随机只会彻底毁坏可复现性；真正解法是锁定固定归约树的 \textbf{Batch Invariance} 内核。
+\end{itemize}
+\end{summary}
+
+\section*{思考题与追问}
+\addcontentsline{toc}{section}{思考题与追问}
+\begin{enumerate}
+  \item \textbf{【I12 原题】} 确定性模式怎么开？什么是 Batch Invariance，是什么物理与算子机制导致的？标准推理和训练中有没有 \code{atomicAdd}，用 \code{atomicAdd} 能解决吗？
+  \item \textbf{【追问延伸 1】} 为什么启用了 Batch-Invariant 推理核后，小 Batch（如 $B=1\sim 4$）时的推理延时（TPOT）和吞吐会有所下降？
+  \item \textbf{【追问延伸 2】} 如果一个团队开启了 SGLang \code{--enable-deterministic-inference} 并实现了完美 On-Policy RL（$\text{KL}(\pi_{\text{infer}}\|\pi_{\text{train}}) \equiv 0$），是不是就可以彻底不用 R3（Keep Routing）和 IcePop 了？
+\end{enumerate}
+
+\section*{参考答案、Agentic 对比与追问延伸}
+\addcontentsline{toc}{section}{参考答案、Agentic 对比与追问延伸}
+\begin{enumerate}
+  \item \textbf{I12 解答}：开启确定性需同时锁死四层：PyTorch（\code{use\_deterministic\_algorithms} + \code{cudnn.deterministic}）、cuBLAS（\code{CUBLAS\_WORKSPACE\_CONFIG=:4096:8}）、NCCL（Ring/Simple/\code{NCCL\_DETERMINISTIC}）与推理侧批不变核（如 SGLang \code{--enable-deterministic-inference}）。Batch Invariance 指同一样本无论单独跑还是混入任意大小动态 Batch 中输出比特级一致；其破坏源于硬件浮点非结合律遇上随 $B$ 切换并行归约树的三大算子（RMSNorm 行归约、GEMM Split-K、FlashDecoding Split-KV）。标准前向中几乎\textbf{没有} \code{atomicAdd}（仅存在某些反向离散 \code{scatter\_add} 中）；而且 \textbf{\code{atomicAdd} 绝对不能解决}，因为硬件原子加的执行排队取决于不可控硬件调度时序，会引入跨运行的真随机性。\\
+  \textbf{Agentic 差异}：批不变性解决了策略内部数学概率 $\pi_{\text{infer}} = \pi_{\text{train}}$ 的一致，但 Agent 交互过程还要面临真实外部环境（网络、时间、容器）本身自带的状态非确定性。
+
+  \item \textbf{追问 1：为什么小 Batch 下批不变核会有性能损失？} 因为传统引擎在 $B=1\sim 8$ 极度缺并行度时，之所以冒着改写累加树的风险强行开启 \textbf{Split-K} 与 \textbf{Split-KV}，正是为了把单个长矩阵/长序列打散分配到 H100 的全部 132 个 SM 上并行提速；为了维持跨所有批大小的恒定加法树，批不变内核被迫限制了随 $B$ 自适应扩增切块并发的自由度，导致小并发解码下对空余 SM 的压榨下降了约 $10\%\sim 30\%$。
+
+  \item \textbf{追问 2：开了完全确定性算子后，还需要 R3 和 IcePop 吗？} 如果是\textbf{纯同步 On-Policy（Rollout 与训练在完全一致的 BF16 权重及相同的算子精度、无量化落差下跑且保证同构归约）}，批不变性已经可以让 $\pi_{\text{train}} \equiv \pi_{\text{infer}}$ 严丝合缝，此时确可省去 R3 与 IcePop！\textbf{但只要满足以下任意一条就依然离不开它们}：（1）Rollout 用 FP8 而 Trainer 用 BF16（精度差异本身仍可触发 MoE 路由分叉）；（2）处于异步 RL 模式（生成权重 $\pi_{\text{behav}}$ 天生落后更新中的 $\pi_{\text{train}}$ 数个步长）；（3）训练端与推理端由于架构不同无法强行共用同一套 Batch-Invariant Kernel。
+\end{enumerate}
+
+\section*{延伸阅读}
+\addcontentsline{toc}{section}{延伸阅读}
+\begin{itemize}
+  \item He, H. \& Thinking Machines Lab. \emph{Defeating Nondeterminism in LLM Inference}. Engineering Blog / Technical Note, 2025.
+  \item SGLang Team. \emph{Deterministic Inference in SGLang: Batch-Invariant Kernels for Reproducible RL}. 2025.
+\end{itemize}

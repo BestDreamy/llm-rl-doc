@@ -1,0 +1,290 @@
+\chapter{PPO 与 GRPO 核心机制剖析}
+
+\begin{goal}
+\begin{itemize}
+  \item 精通 PPO 的广义优势估计（GAE）与 GRPO 组相对优势（Group Relative Advantage）计算，理解 Baseline 减法的无偏性及除以标准差 \code{std} 带来的题目难度偏差；
+  \item 彻底推导 PPO 截断目标函数中 \code{min} 算子的四象限分段行为，阐明为何必须取 \code{min} 及不加 Clip 导致策略崩溃的机理；
+  \item 理解 GRPO 中 KL 散度的角色、$k_3$ 估计量的计算方式，以及 DAPO 与 GSPO 移除 KL 项的深层原因；
+  \item 掌握 RL 训练核心超参数（Group Size、Learning Rate、PPO Epoch、Generation Length）的设定原则与 Agentic 场景适配。
+\end{itemize}
+\end{goal}
+
+在确立了概率度量与策略梯度基石后，本章聚焦大模型强化学习最核心的两个基准算法：\textbf{PPO（Proximal Policy Optimization）}与 \textbf{GRPO（Group Relative Policy Optimization）}。工程实践中，几乎所有现代推理与对齐优化器（DAPO、GSPO、CISPO、DPPO、AReaL）都是在修改这两者的 Advantage 归一化、Clipping 边界或 KL 项。因此，把 PPO 和 GRPO 的每一项数学符号拆透，是读懂后续所有前沿算法的必经之路。
+
+\section{Advantage 估计：从 PPO 的 GAE 到 GRPO 组相对优势}
+\label{s2-01:sec-advantage}
+
+\subsection{PPO 中的 GAE（广义优势估计）}
+
+在 Actor-Critic 框架下，PPO 同时维护策略 $\pi_\theta$ 与状态价值网络 $V_\phi(s_t)$。定义第 $t$ 步的时序差分（TD）残差：
+\[
+\delta_t = r_t + \gamma V_\phi(s_{t+1}) - V_\phi(s_t)
+\]
+单步 TD（$\lambda=0$）方差低但有偏（依赖 $V_\phi$ 的准确度），全轨迹蒙特卡洛（$\lambda=1$）无偏但方差高。\textbf{GAE} 通过指数衰减权重 $\lambda \in [0, 1]$ 对多步 TD 残差做平滑折中：
+\[
+\hat{A}_t^{\text{GAE}(\gamma, \lambda)} = \sum_{l=0}^{T-t-1} (\gamma \lambda)^l \delta_{t+l}
+\]
+在标准单轮 LLM RLHF 中，常取 $\gamma = 1$（无时间折扣，避免偏向过短回答）、$\lambda \in [0.95, 1.0]$；中间 token 的瞬时奖励 $r_t$ 仅为可选的逐 token KL 惩罚 $-\beta \log\frac{\pi_\theta}{\pi_{\text{ref}}}$，而主任务奖励 $R(x, y)$ 仅在终局 EOS token 处给出。此外，工程上通常会对整个 mini-batch 内的 $\hat{A}_t$ 再做一次全局白化（Whiten：减均值除标准差）以稳定梯度尺度。
+
+\subsection{GRPO 中的组相对优势：为什么要减 Baseline，一定要除以 std 吗？}
+
+GRPO 彻底移除了庞大的 Critic 网络 $V_\phi$。针对同一个提示词 $x$，利用旧策略 $\pi_{\theta_{\text{old}}}$ 采样一组共 $G$ 个回答 $\{y^{(1)}, \dots, y^{(G)}\}$，拿到各自的终局奖励 $\{R_1, \dots, R_G\}$ 后，标准 GRPO 将第 $i$ 条回答内所有 token 的优势统一定义为组内 Z-score：
+\[
+\hat{A}_{i, t}^{\text{GRPO}} = \frac{R_i - \operatorname{mean}(\{R_1, \dots, R_G\})}{\operatorname{std}(\{R_1, \dots, R_G\}) + \varepsilon}
+\]
+
+这里引出两个直击算法本质的核心追问：
+\begin{enumerate}
+  \item \textbf{为什么要减去 Baseline（组均值 $\bar{R}$）？}
+  如第~\ref{s0-01:sec-pg-baseline}节所证，减去只依赖于状态/Prompt $x$ 的均值在数学期望上\textbf{严格无偏}（$\E[b(x)\nabla \log \pi_\theta] = 0$），却把梯度方差压低了一个数量级。如果不减均值、直接用绝对奖励（比如格式奖 +0.1、正确奖 +1.0 全为正数），那么组内最差的回答也会获得正梯度，模型会把宝贵的概率质量分给低质输出；减去组均值后，\textbf{高于平均分的路径被增强，低于平均分的路径被压制}，形成组内优胜劣汰竞争。
+  \item \textbf{一定要除以 \code{std} 吗？——不一定，甚至往往有副作用！}
+  \textbf{Dr.GRPO（Liu et al., 2025）}从理论上指出了除以组内标准差带来的\textbf{题目难度加权偏差（Question-Level Difficulty Bias）}：
+  对于二值 $0/1$ 奖励且单题通过率为 $p$ 的任务，组内奖励方差为 $\text{Var}(R) = p(1-p)$，标准差 $\sigma = \sqrt{p(1-p)}$。
+  \begin{itemize}
+    \item 当一道题中等难度（$p=0.5$）时，$\sigma = 0.5$，优势尺度放大 $2\times$；
+    \item 当一道题极简单（$p=0.95$）或极难（$p=0.05$）时，$\sigma \approx 0.218$，优势尺度被强行放大 $4.6\times$！若组内恰好只有 1 条对（或 1 条错），除完 \code{std} 后那条罕见样本会携带极其剧烈的梯度冲击参数！
+  \end{itemize}
+  此外，当组内全对或全错时，$\text{std}=0$ 也会引入数值敏感性问题。因此，\textbf{RLOO（REINFORCE Leave-One-Out）}采用无偏留一基线 $\hat{A}_i = R_i - \frac{1}{G-1}\sum_{j\neq i} R_j$，而 \textbf{Dr.GRPO} 直接去掉了 $\text{std}$ 分母（改为仅减均值 $\hat{A}_i = R_i - \bar{R}$ 或用全局 Batch 级别标准差做统一缩放），在推理任务上反而获得了更低的方差与更高的稳健性。
+\end{enumerate}
+
+\subsection{算例 3：GRPO 除以 std 的难度畸变对比}
+假设有两道二值验证题，组大小 $G=10$：
+\begin{itemize}
+  \item 题目 A（核心区分题）：5 对 5 错（$p=0.5$），$\bar{R}=0.5$，$\sigma = \sqrt{0.25} = 0.50$。每条正确回答的 GRPO 优势为 $(1 - 0.5)/0.50 = +1.0$，错误回答为 $-1.0$。
+  \item 题目 B（几乎送分题）：9 对 1 错（$p=0.9$），$\bar{R}=0.9$，$\sigma = \sqrt{0.09} = 0.30$。那唯一一条错误回答的 GRPO 优势高达 $(0 - 0.9)/0.30 = \mathbf{-3.0}$！相比题目 A 的错题，模型对题目 B 偶然写错的一个笔误施加了 3 倍惩罚。若去掉 \code{std} 分母，题目 A 错题优势为 $-0.5$，题目 B 错题优势为 $-0.9$（因为 $9$ 条正确样本均值在 $0.9$），且不会把低方差边缘组放大到主宰全局梯度。
+\end{itemize}
+
+\section{PPO 是如何 Clip 的？为什么取 \code{min}？}
+\label{s2-01:sec-ppo-clip}
+
+记第 $t$ 个 token 的重要性采样比率为 $r_t(\theta) = \frac{\pi_\theta(y_t \mid x, y_{<t})}{\pi_{\theta_{\text{old}}}(y_t \mid x, y_{<t})}$。PPO（以及标准 GRPO）的截断代理目标函数（Clipped Surrogate Objective）为：
+\begin{keypoint}
+\[
+\mathcal{L}_{\text{PPO-Clip}}(\theta) = \E\left[ \min\Big( r_t(\theta)\hat{A}_t,\; \clip\big(r_t(\theta),\, 1-\epsilon,\, 1+\epsilon\big)\hat{A}_t \Big) \right]
+\]
+注意：优化器最大化该目标（或最小化其负值）。通常 $\epsilon \approx 0.2$。
+\end{keypoint}
+
+\subsection{四象限拆解：为什么必须取 \code{min}？}
+
+很多初学者会误以为“只要把 $r_t$ 直接写进 $\clip(r_t, 1-\epsilon, 1+\epsilon)\hat{A}_t$ 就行了，为什么要多此一举套一个 $\min$？”\textbf{答案的关键在于：只有套上 $\min$，才能构成真实回报的悲观下界（Pessimistic Lower Bound），做到“好动作别涨太猛，但若已经涨过头又被发现是坏动作时必须坚决打压回来”！}
+
+我们按 $\hat{A}_t$ 的符号和 $r_t$ 所在区间做完整的四象限分析（图~\ref{s2-01:fig-ppo-clip}）：
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}
+  \begin{axis}[width=0.45\textwidth, height=4.7cm, at={(0,0)},
+    title={(a) $\hat{A}_t > 0$（正优势好动作）},
+    xlabel={比率 $r_t(\theta)$}, ylabel={目标值 / $|\hat{A}_t|$},
+    xmin=0.5, xmax=1.5, ymin=0.4, ymax=1.5,
+    xtick={0.8, 1.0, 1.2}, xticklabels={$1-\epsilon$, $1$, $1+\epsilon$},
+    grid=major, grid style={gray!22}, legend style={font=\tiny, at={(0.03,0.97)}, anchor=north west}]
+    \addplot[dashed, gray!70!black, domain=0.5:1.5] {x};
+    \addlegendentry{未裁剪 $r_t$}
+    \addplot[very thick, blue!75!black, domain=0.5:1.2] {x};
+    \addplot[very thick, blue!75!black, domain=1.2:1.5, forget plot] {1.2};
+    \addlegendentry{PPO $\min$ 下界}
+    \draw[dotted, red] (axis cs:1.2,0.4) -- (axis cs:1.2,1.2);
+    \node[font=\scriptsize, blue!75!black, align=center] at (axis cs:1.35,1.02) {梯度=0\\停止抬升};
+  \end{axis}
+  \begin{axis}[width=0.45\textwidth, height=4.7cm, at={(7.4cm,0)},
+    title={(b) $\hat{A}_t < 0$（负优势坏动作）},
+    xlabel={比率 $r_t(\theta)$},
+    xmin=0.5, xmax=1.5, ymin=-1.5, ymax=-0.4,
+    xtick={0.8, 1.0, 1.2}, xticklabels={$1-\epsilon$, $1$, $1+\epsilon$},
+    grid=major, grid style={gray!22}, legend style={font=\tiny, at={(0.03,0.03)}, anchor=south west}]
+    \addplot[dashed, gray!70!black, domain=0.5:1.5] {-x};
+    \addlegendentry{未裁剪 $-r_t$}
+    \addplot[very thick, red!75!black, domain=0.5:0.8] {-0.8};
+    \addplot[very thick, red!75!black, domain=0.8:1.5, forget plot] {-x};
+    \addlegendentry{PPO $\min$ 下界}
+    \draw[dotted, blue] (axis cs:0.8,-1.5) -- (axis cs:0.8,-0.8);
+    \node[font=\scriptsize, red!75!black, align=center] at (axis cs:0.65,-0.98) {梯度=0\\停止压低};
+    \node[font=\scriptsize, green!45!black, align=center] at (axis cs:1.32,-1.05) {保留梯度\\拉回坏动作!};
+  \end{axis}
+\end{tikzpicture}
+\caption{PPO 取 $\min$ 的四象限分段行为：仅限制“继续朝激励方向越界”，绝不放过“已经越界偏离的错误动作”}
+\label{s2-01:fig-ppo-clip}
+\end{figure}
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{c l l l X}
+\toprule
+优势符号 & 比率区间 & 未裁剪值 $r_t \hat{A}$ & 裁剪项 $\clip(r_t)\hat{A}$ & $\min$ 选中结果与工程意义 \\
+\midrule
+$\hat{A}_t > 0$ & $r_t < 1-\epsilon$ & $r_t \hat{A}$ & $(1-\epsilon)\hat{A}$ & 选中 $r_t\hat{A}$（更小）。好动作概率反降了，$\min$ \textbf{保留梯度}使其涨回 $1-\epsilon$ 之内 \\
+$\hat{A}_t > 0$ & $r_t > 1+\epsilon$ & $r_t \hat{A}$ & $(1+\epsilon)\hat{A}$ & 选中 $(1+\epsilon)\hat{A}$。\textbf{梯度清零}，防止把单条好轨迹过度拔高破坏分布 \\
+$\hat{A}_t < 0$ & $r_t < 1-\epsilon$ & $r_t \hat{A}$（负得少） & $(1-\epsilon)\hat{A}$（负得多） & 选中 $(1-\epsilon)\hat{A}$。\textbf{梯度清零}，坏动作概率已跌够多，防止压到 $0$ 引发熵坍缩 \\
+$\hat{A}_t < 0$ & $r_t > 1+\epsilon$ & $r_t \hat{A}$（负得多） & $(1+\epsilon)\hat{A}$（负得少） & 选中 $r_t\hat{A}$！坏动作反而变大，$\min$ \textbf{绝不裁剪}，强力梯度将其打压回去 \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+如果不小心去掉了 $\min$、只保留 $\clip(r_t)\hat{A}_t$：在 $\hat{A}_t > 0$ 且 $r_t < 1-\epsilon$（或 $\hat{A}_t < 0$ 且 $r_t > 1+\epsilon$）时，一旦模型在多步更新中偏离到错误一侧，梯度反而被卡死为 0，模型永远无法自我纠正！
+
+\subsection{如果不 Clip 会发生什么？以及 CISPO 的做法}
+
+\textbf{如果不 Clip（纯无约束策略梯度 / REINFORCE with IS）}：
+当复用同一批 Rollout 做多轮更新（$\mu > 1$）或遭遇异步/训推不一致时，个别低概率探索 token 的 $r_t(\theta)$ 可飙升至数十甚至上百。这会引发三连崩溃：（1）状态访问分布近似 $\rho^{\pi_\theta}(s) \approx \rho^{\pi_{\text{old}}}(s)$ 失效，一阶梯度方向不再保证性能单调提升；（2）大梯度步长直接打坏主干表示，模型迅速输出乱码或重复循环；（3）在极罕见高回报样本上步子迈得过大，瞬间把熵压到接近 0。
+
+\textbf{CISPO（Clipped Importance Sampling Policy Optimization，MiniMax-M1）}则指出了标准 PPO Clip 的另一面缺陷：\textbf{当 $r_t > 1+\epsilon$ 且 $\hat{A}>0$ 时，PPO 直接把该 token 的梯度清零（等价于丢弃样本）}。而在长推理链中，恰恰是 \code{"Wait"}、\code{"However"}、\code{"Therefore"} 这类罕见高熵分叉词最容易瞬间涨过 $1+\epsilon$！CISPO 的改进非常精妙：它对 IS 权重套用\textbf{停止梯度（Stop-Gradient）后的截断}，再乘回 $\log \pi_\theta$：
+\[
+\mathcal{L}_{\text{CISPO}}(\theta) = \E\left[ \operatorname{sg}\Big( \clip\big(r_t(\theta),\, 1-\epsilon_{\text{low}},\, 1+\epsilon_{\text{high}}\big) \Big) \cdot \hat{A}_t \cdot \log \pi_\theta(y_t \mid s_t) \right]
+\]
+如此一来，\textbf{所有 token 即使超出了 $[1-\epsilon_{\text{low}}, 1+\epsilon_{\text{high}}]$ 依然保留非零梯度 $\nabla_\theta \log \pi_\theta$}，只是其缩放系数被安全地锁在上下界之内不会爆炸（详见第~\ref{s2-02:sec-cispo}节）。
+
+\section{GRPO 中的 KL 散度：作用、计算与 DAPO/GSPO 为何去掉它}
+\label{s2-01:sec-kl}
+
+\subsection{为什么加 KL，以及在 GRPO 中怎么算？}
+
+与传统 PPO 把 KL 惩罚 $-\beta \log\frac{\pi_\theta}{\pi_{\text{ref}}}$ 揉进每步瞬时奖励 $r_t$ 不同，GRPO 将其从 Advantage 中抽离，\textbf{直接作为显式正则项加在最终损失函数上}：
+\[
+\mathcal{L}_{\text{GRPO}}(\theta) = \mathcal{L}_{\text{surrogate}}(\theta) - \beta \, \KL(\pi_\theta \parallel \pi_{\text{ref}})
+\]
+其中 $\KL(\pi_\theta \parallel \pi_{\text{ref}})$ 使用第~\ref{s0-01:sec-kl-mle}节的 Schulman 无偏非负 $k_3$ 估计量：
+\[
+\hat{D}_{\text{KL}}^{(k_3)}(y_t) = \frac{\pi_{\text{ref}}(y_t \mid s_t)}{\pi_\theta(y_t \mid s_t)} - \log \frac{\pi_{\text{ref}}(y_t \mid s_t)}{\pi_\theta(y_t \mid s_t)} - 1 \;\ge\; 0
+\]
+加上 KL 散度主要有三个初衷：（1）在早期 RLHF 中防止策略利用神经 RM 的对抗漏洞（Reward Hacking）；（2）防止模型为了刷分丧失基础语言流利度与通用指令能力（灾难性遗忘）；（3）控制每轮探索不偏离基座太远，充当额外稳定锚。
+
+\subsection{为什么 DAPO、GSPO 等现代 RLVR 算法纷纷去掉了 KL 散度？}
+
+在以数学、代码为核心的\textbf{可验证长推理（RLVR）}任务中，ByteDance \textbf{DAPO}、Qwen \textbf{GSPO}、\textbf{Dr.GRPO} 以及诸多 R1-Zero 复现实验不约而同地将 $\beta$ 设为了 $0$（移除 Reference Model 约束），背后有四重决定性原因：
+\begin{enumerate}
+  \item \textbf{策略需要大幅度分布迁移}：Base 模型或短 CoT SFT 模型原本几乎没有长思维链、自我反思与回溯能力。要让一个原本平均回答 300 token 的模型学会思考 16\,000 token，其 $\pi_\theta$ 必须发生远超 SFT 邻域的剧烈演化。以冻结的 $\pi_{\text{ref}}$ 死死拽住模型（尤其是随着训练步数推进 $\KL$ 越来越大），反而成为阻碍推理长度与准确率继续攀升的“紧箍咒”（ProRL 同样证实了这一点）。
+  \item \textbf{确定性验证器抗作弊能力极强}：在严谨的数学等价性与隐藏单测沙箱面前，不像神经 RM 那样存在大量容易被讨好刷分的软漏洞，无需靠强 KL 来护航语言不崩坏。
+  \item \textbf{PPO/GSPO 自身的 Clipping（或散度掩码）已足以限制单步更新幅度}：只要保证每一步相对于 $\pi_{\theta_{\text{old}}}$ 不迈大步（局部信任域），策略就能稳健演化，不需要全局死锚定在几千步前的 $\pi_{\text{ref}}$ 上。
+  \item \textbf{极其可观的系统显存与算力红利}：去掉 $\pi_{\text{ref}}$ 意味着训练期\textbf{少加载一整个大模型权重、少跑一遍长序列 Prefill/Forward 计算}（显存与单步前向耗时直接显著下降，见第~\ref{s4-01:sec-grpo-vram}节）。
+\end{enumerate}
+
+\begin{pitfall}
+若使用非数学/代码的开放偏好任务（依然依赖有缺陷的神经网络 RM），或模型尚未经过充分热启动（极易在最初几百步直接退化成中英混杂乱码），彻底去掉 KL 仍有语言崩溃风险。折中方案是：使用极小系数（$\beta \in [10^{-3}, 10^{-2}]$）、启用 ProRL 的\textbf{周期性 Reference 重置}，或者使用 DeepSeek-V3.2 修正梯度的无偏 KL 形式。
+\end{pitfall}
+
+\section{RL 核心超参数设置原则}
+\label{s2-01:sec-hparams}
+
+在实际部署 GRPO / PPO 训练时（图~\ref{s2-01:fig-ppo-vs-grpo}），四个最关键的超参数直接决定收敛速度、稳定性与显存开销：
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[
+  blk/.style={draw, rounded corners, minimum width=2.4cm, minimum height=0.85cm, align=center, font=\footnotesize, fill=#1},
+  >=Stealth]
+  % PPO row
+  \node[font=\small\bfseries, anchor=east] at (-0.3,1.2) {PPO};
+  \node[blk=blue!8] (pa) at (1.3,1.2) {Actor $\pi_\theta$ 采样\\(1$\sim$2 条/Prompt)};
+  \node[blk=orange!10] (prm) at (4.3,1.2) {RM + Ref Model\\打分与 KL 惩罚};
+  \node[blk=purple!8] (pc) at (7.3,1.2) {Critic $V_\phi$ 估值\\计算 GAE 优势};
+  \node[blk=green!10] (pu) at (10.4,1.2) {Actor + Critic\\同步梯度更新};
+  \draw[->, thick] (pa) -- (prm); \draw[->, thick] (prm) -- (pc); \draw[->, thick] (pc) -- (pu);
+  % GRPO row
+  \node[font=\small\bfseries, anchor=east] at (-0.3,-0.6) {GRPO};
+  \node[blk=blue!8] (ga) at (1.3,-0.6) {Actor 组采样\\($G=8\sim 64$ 条)};
+  \node[blk=orange!10] (grm) at (4.3,-0.6) {Rule/Verifier\\客观打分};
+  \node[blk=cyan!10] (gn) at (7.3,-0.6) {组内归一化\\$\hat{A}_i=(R_i-\bar{R})/\sigma$};
+  \node[blk=green!10] (gu) at (10.4,-0.6) {仅更新 Actor\\(可去 Ref KL)};
+  \draw[->, thick] (ga) -- (grm); \draw[->, thick] (grm) -- (gn); \draw[->, thick] (gn) -- (gu);
+\end{tikzpicture}
+\caption{PPO（四模型协同 + GAE）与 GRPO（Critic-Free 组内相对对比）训练架构与算力开销对比}
+\label{s2-01:fig-ppo-vs-grpo}
+\end{figure}
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{l l X}
+\toprule
+超参数 & 典型经验范围 & 设定权衡与诊断信号 \\
+\midrule
+\textbf{Group Size $G$} & 数学/代码常用 $8 \sim 32$（难题或纯 0/1 奖可增至 $64$） & 决定组内 Baseline 方差与“命中至少一个正样本”的概率。太小（$G\le 4$）均值噪声大、易全错丢样本；太大则单步 Rollout 延迟暴增，吞吐收益递减。需配合有效 Prompt Batch Size 权衡（总样本数 $B_{\text{prompt}} \times G$） \\
+\textbf{Learning Rate} & Actor 常用 $10^{-6} \sim 5\times 10^{-6}$（Critic 可略大 $5\times 10^{-6} \sim 10^{-5}$） & 比 SFT（$10^{-5}\sim 5\times 10^{-5}$）小约 1 个数量级。RL 每一步仅靠带噪声的策略梯度推动，LR 过大会引发 KL 尖峰、Clip Ratio $>15\%$ 与瞬间熵坍缩；MoE 模型尤为敏感（常取 $5\times 10^{-7}\sim 2\times 10^{-6}$） \\
+\textbf{PPO Epoch $\mu$} & 通常取 $1 \sim 2$（若做 Mini-batch 拆分，常使每批数据更新 $1\sim 4$ 个梯度步） & 对同批 Rollout 数据反复优化的轮数。$\mu$ 越大样本复用率越高、越省推理时间，但 Off-policy 漂移加剧、Clip 触发率飙升；现代大集群常取 $\mu=1$ 但把大 Rollout Batch 切分成 $2\sim 4$ 个 Mini-batch 执行轻度 Off-policy 更新 \\
+\textbf{Generation Length} & 从 $4\text{k}/8\text{k}$ 课程渐进拉长至 $32\text{k}/64\text{k}$ & 决定模型思考深度上限与 Rollout 长尾耗时。初期设太长会导致模型还没学会推理就生成海量重复废话拖垮 GPU；通常采用渐进扩窗或配合 DAPO Overlong Soft Penalty（超出软阈值线性扣分，防止截断悬崖） \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\begin{engineering}
+\textbf{关于全局 Batch Loss 聚合的一个隐蔽工程 Bug（预览A9）}：在多卡分布式计算 PPO/GRPO 的 token 级平均损失时，由于每张卡上的有效响应 token 数（$\sum m_t$）各不相同（变长序列），如果框架把每张卡局部平均后的 Loss 直接交由 DDP/FSDP 做自动全局均值，就会引入“短序列所在卡的每个 token 权重远高于长序列卡”的长度偏差；而如果在手动跨卡 All-Reduce 汇总总 token 数的代码路径外又多调了一次 All-Reduce，就会直接缩放有效学习率并破坏与 Adam Weight Decay / 梯度裁剪的耦合平衡（第~\ref{s5-01:sec-multi-allreduce}节将给出完整数学推导）。
+\end{engineering}
+
+\begin{agentic}
+\textbf{Agentic RL 场景下的超参数重标定}：
+\begin{itemize}
+  \item \textbf{Group Size $G$ 缩小}：由于多轮 Agent 要启动真实沙箱/浏览器，并发与延迟极高，通常 $G$ 退居 $4\sim 8$（有时结合树状前缀分叉在中间步补充局部对比）；
+  \item \textbf{Generation Length 拆分为双预算}：不仅要限制单轮输出上限（\code{max\_tokens\_per\_turn} $\approx 2\text{k}\sim 4\text{k}$，防止单次思考陷入死循环），更要设定\textbf{最大交互轮数（\code{max\_turns} $\approx 15\sim 50$）}与总上下文预算（\code{max\_context\_len} $\approx 32\text{k}\sim 128\text{k}$），并在工具调用失败或达到轮数上限时优雅截断。
+\end{itemize}
+\end{agentic}
+
+\begin{summary}
+\begin{enumerate}
+  \item PPO 用 GAE 折中方差与偏差；GRPO 用同组 $G$ 次采样的均值作无偏 Baseline。除以 \code{std} 并非必须，相反会放大极端难度题（$p\approx 0$ 或 $1$）的梯度（Dr.GRPO 已证实去掉 \code{std} 或改用 RLOO 往往更稳）。
+  \item PPO 裁剪必须取 \code{min} 才能在 $\hat{A}>0$ 且 $r<1-\epsilon$、$\hat{A}<0$ 且 $r>1+\epsilon$ 时保留纠错梯度；不加 Clip 会引发单步越界与策略坍塌；CISPO 通过截断停止梯度的 IS 权重保留了所有高熵探索 token 的更新。
+  \item GRPO 用 $k_3$ 估计量在 Loss 上施加 KL 约束，但在 RLVR 长 CoT 场景下，DAPO/GSPO 去除 KL 以释放长程分布探索并省去 Ref 模型开销。
+  \item RL 学习率显著小于 SFT（$10^{-6}$ 量级），$\mu$ 与 Mini-batch 拆分权衡算力复用与 Off-policy 稳定度，生成长度宜采用软惩罚或渐进扩窗。
+\end{enumerate}
+\end{summary}
+
+\section*{思考题与追问}
+\addcontentsline{toc}{section}{思考题与追问}
+
+\begin{enumerate}
+  \item \textbf{【A5 原题】} PPO 和 GRPO 的 Advantage 分别是怎么算的？为什么要减去 Baseline？GRPO 这里一定要除以 \code{std} 吗？
+  \item \textbf{【A7 原题】} PPO 是如何做 Clip 的？为什么要取 \code{min}？不 Clip 会怎么样？CISPO 是怎么做的？
+  \item \textbf{【A8 原题】} GRPO 为什么加上 KL 散度，KL 散度怎么计算，为什么 DAPO、GSPO 又去掉了 KL 散度？
+  \item \textbf{【A12 原题】} RL 训练时，\code{group size} / \code{learning rate} / \code{ppo epoch} / \code{generation length} 这些核心超参数应该如何设置？
+\end{enumerate}
+
+\section*{参考答案、Agentic 对比与追问延伸}
+\addcontentsline{toc}{section}{参考答案、Agentic 对比与追问延伸}
+
+\subsection*{第 1 题（A5）：PPO / GRPO 的 advantage 怎么算，为什么要减去 baseline，一定要除以 std 吗？}
+
+\textbf{核心回答}：PPO 通过 Critic 网络计算多步 TD 残差的指数加权 GAE（$\hat{A}_t = \sum_l (\gamma\lambda)^l \delta_{t+l}$）；GRPO 省去 Critic，在同一 Prompt 的 $G$ 个采样结果上用组内归一化 $\hat{A}_i = (R_i - \bar{R}) / (\sigma_R + \varepsilon)$。减去 Baseline 是在期望严格无偏的前提下消除绝对奖励偏移带来的方差，让算法能区分“高于平均”与“低于平均”；\textbf{不一定非要除以 \code{std}}，Dr.GRPO 证明除以 \code{std} 会按 $1/\sqrt{p(1-p)}$ 过度放大几乎全对或全错题目的梯度，引发题目难度偏置，且全相等时带来除零风险，改用不除 \code{std}（或全局 Batch 缩放、RLOO 留一均值基线）在长推理上往往更稳。
+
+\begin{itemize}
+  \item \textbf{追问 1：GRPO 组内减去 $\bar{R}$ 后，整批所有回答的 $\hat{A}$ 全部是序列级常数，岂不是把一个回答里对的步骤和错的步骤一视同仁了？}
+  答：是的，这是 Critic-Free 结果监督的固有局限（所谓 Coarse-Grained Credit Assignment）。但在大样本下，正确的共性推理步骤在正优势样本中出现频率远高于废话，而错误步骤在负优势样本中反复出现，统计期望上依然能精准加强对的子步、削弱错的子步。若要进一步提速，可结合 DAPO 的 Token-Level Loss 或 Agentic 的 Turn-level/Tree-level 优势。
+  \item \textbf{Agentic RL 差异}：在多轮 Agentic RL 中，如果多个分支在前面 $k$ 轮完全相同（共享同一个环境前缀），仅在后几轮工具选择出现分叉，直接用根节点的组均基线方差很大。进阶做法（如 GiGPO / Tree-GRPO）会在中间状态节点处按树形结构计算\textbf{局部子组相对优势}，实现更细粒度的轮次级信用分配。
+\end{itemize}
+
+\subsection*{第 2 题（A7）：PPO 是如何 clip 的，为什么要取 min，不 clip 会怎么样，CISPO 是怎么做的？}
+
+\textbf{核心回答}：PPO 构造 $\min(r_t\hat{A}_t, \clip(r_t, 1-\epsilon, 1+\epsilon)\hat{A}_t)$。取 \code{min} 是为了构造悲观下界：只禁止“沿着优势方向继续越界更新”（$\hat{A}>0$ 且 $r_t>1+\epsilon$ 时截断，或 $\hat{A}<0$ 且 $r_t<1-\epsilon$ 时截断），而当策略已经走反时（$\hat{A}>0$ 但 $r_t<1-\epsilon$，或 $\hat{A}<0$ 但 $r_t>1+\epsilon$），\code{min} 选中未截断项以保留强劲的纠偏梯度。若不 Clip，离策略/多轮复用中少数极端比值 token 会令分布剧变、状态近似失效并迅速触发梯度爆炸或语言崩溃。\textbf{CISPO} 则改写为 $\operatorname{sg}(\clip(r_t, 1-\epsilon_{\text{low}}, 1+\epsilon_{\text{high}}))\hat{A}_t \log \pi_\theta$，只对重要性权重截断而不抹除 $\nabla_\theta \log \pi_\theta$，从而保住了罕见高熵推理转折词的梯度贡献。
+
+\begin{itemize}
+  \item \textbf{追问 1：为什么有研究者用 \code{clip\_ratio} 监控 PPO 训练健康度？一般健康范围是多少？}
+  答：\code{clip\_frac}（被截断 token 占有效 token 的比例）直接反映了当前单步更新相对于旧策略的 Off-policy 偏移强度。健康同步训练通常在 $1\%\sim 5\%$ 左右（DAPO 放宽上界后更低）；若长期超过 $15\%\sim 20\%$，说明学习率过大、PPO Epoch 过多或训推 Engine 数值不一致严重。
+  \item \textbf{Agentic RL 差异}：Agentic 轨迹长且包含大量模板化工具调用 JSON。在常规 PPO Clip 下，若某次环境返回长文本后模型突然生成了一个高信息量转折决策，该决策 token 极易被 Hard Clip 抹零，导致学不会新工具调用模式；CISPO 保留了所有 Action token 梯度，在长程稀疏 Agentic 任务上往往展现出比传统 PPO Clip 更高的样本利用效率。
+\end{itemize}
+
+\subsection*{第 3 题（A8）：GRPO 为什么加上 KL，怎么计算，为什么 DAPO、GSPO 又去掉了 KL？}
+
+\textbf{核心回答}：GRPO 加 KL 是为了防 RM Hacking 与语言遗忘，采用非负无偏的 Schulman $k_3$ 估计量 $(r - 1 - \log r)$（其中 $r=\pi_{\text{ref}}/\pi_\theta$）直接作为 Loss 正则项。而 DAPO 和 GSPO 等专注于客观 RLVR 任务，去掉 KL 是因为：（1）长思维链和反思能力需要策略大幅偏离初始基座，固定 $\pi_{\text{ref}}$ 形成瓶颈阻碍长程演化；（2）可验证规则/沙箱天然不易被表面讨好作弊；（3）局部 Clipping（或序列级剪裁）已能保证平滑单步信任域；（4）省去整个 Ref 模型的前向计算与几十 GB 显存占用。
+
+\begin{itemize}
+  \item \textbf{追问 1：去掉 KL 之后，难道模型不会越训越乱码或者丢失原有的通用对话能力吗？}
+  答：在纯数学/代码 RLVR 训到后期时，确实可能出现“过度思维链化（哪怕问一句你好也先思考 500 字）”或领域过窄风险。因此生产级旗舰训练（如 DeepSeek-V3.2 / V4）通常会在混训阶段保留少量通用指令/安全约束，或采用极小 KL 系数配合无偏梯度修正（以及 ProRL 的定期 Ref Reset），在能力拓展与通用保持间取平衡。
+  \item \textbf{Agentic RL 差异}：在 Agentic RL 中通常更倾向\textbf{保留极微弱 KL 或使用在线策略锚定}，因为外部工具接口对输出 JSON Schema、参数格式有极度脆弱的语法敏感性，若完全无锚定放飞，模型一旦为了探索偶然产生偏门输出格式破坏了结构化解析器，整条长交互链就会大面积报废。
+\end{itemize}
+
+\subsection*{第 4 题（A12）：RL 训练时，group size / learning rate / ppo epoch / generation length 如何设置？}
+
+\textbf{核心回答}：Group Size $G$ 通常取 $8\sim 32$（难题增大至 $64$）以平衡 Baseline 稳定性与吞吐；Learning Rate 取 $10^{-6}\sim 5\times 10^{-6}$（显著低于 SFT，MoE 再降半），防止 KL 尖峰与熵坍缩；PPO Epoch $\mu$ 取 $1\sim 2$（搭配将 Rollout Batch 拆成多个 Mini-batch），在复用率与 Off-policy 漂移间折中；Generation Length 从 $4\text{k}/8\text{k}$ 渐进扩至 $32\text{k}+$, 并配 Overlong Soft Shaping 避免硬截断惩罚悬崖。
+
+\begin{itemize}
+  \item \textbf{追问 1：如果显存与总预算受限，是把 \code{prompt\_batch\_size} 设大好，还是把 \code{group\_size} 设大好？}
+  答：在纯结果奖励 RLVR 中，首先要保证 $G$ 足够大（至少 $G \ge 8$）使得中等难度题能稳定落入“既有对又有错”的有效梯度区间；在此基础上再扩大 \code{prompt\_batch\_size} 提升多题梯度方差收敛与 GPU 利用率。如果总样本数 $B \times G$ 固定，对于难度高、初始通过率低的数学/代码题，适当偏向更大 $G$（如 $16\sim 32$）比盲目堆 Prompt 数更划算；同时可以结合 DAPO Dynamic Sampling 把全 0/全 1 的无效组从训练步中踢出。
+  \item \textbf{Agentic RL 差异}：多轮 Agentic 中核心长度超参拆分为 \code{max\_turns} 和 \code{max\_tokens\_per\_turn}，并且受制于并发沙箱数，Rollout 往往采用过采样/异步缓冲池（如 APRIL / AReaL）而非刚性同步大 Group。
+\end{itemize}
+
+\section*{延伸阅读}
+\addcontentsline{toc}{section}{延伸阅读}
+\begin{itemize}
+  \item J. Schulman et al. \textit{Proximal Policy Optimization Algorithms}. arXiv:1707.06347, 2017.
+  \item Z. Liu et al. \textit{Understanding R1-Zero-Like Training: A Critical Perspective} (Dr.GRPO). arXiv:2503.20783, 2025.
+  \item Q. Yu et al. \textit{DAPO: An Open-Source LLM Reinforcement Learning System at Scale}. arXiv:2503.14476, 2025.
+\end{itemize}

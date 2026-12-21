@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="300" viewBox="0 0 820 300">
+<defs><marker id="arr" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#374151"/></marker></defs>
+<title>SFT vs RL vs OPD</title>
+<rect width="820" height="300" fill="#ffffff" rx="6"/>
+<rect x="25" y="35" width="240" height="225" rx="8" fill="#f3f4f6" stroke="#4b5563" stroke-width="1.6"/>
+<text x="145.0" y="105.5" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="12" font-weight="700" fill="#111827">1. 离线 SFT</text>
+<text x="145.0" y="123.5" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="12" font-weight="400" fill="#111827"></text>
+<text x="145.0" y="141.5" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="12" font-weight="400" fill="#111827">采样源：外部静态数据 (Off-Policy)</text>
+<text x="145.0" y="159.5" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="12" font-weight="400" fill="#111827">反馈粒度：Token 级 CE</text>
+<text x="145.0" y="177.5" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="12" font-weight="400" fill="#111827">瓶颈：Exposure Bias</text>
+<text x="145.0" y="195.5" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="12" font-weight="400" fill="#111827">一旦跑偏立刻步步错 [被动背诵]</text>
+<rect x="290" y="35" width="240" height="225" rx="8" fill="#fff7ed" stroke="#ea580c" stroke-width="1.6"/>
+<text x="410.0" y="105.5" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="12" font-weight="700" fill="#111827">2. 传统 RL (GRPO / PPO)</text>
+<text x="410.0" y="123.5" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="12" font-weight="400" fill="#111827"></text>
+<text x="410.0" y="141.5" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="12" font-weight="400" fill="#111827">采样源：学生自己 (On-Policy)</text>
+<text x="410.0" y="159.5" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="12" font-weight="400" fill="#111827">反馈粒度：极度稀疏的终局标量</text>
+<text x="410.0" y="177.5" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="12" font-weight="400" fill="#111827">1000 Token 仅换 1 个 0/1 分数</text>
+<text x="410.0" y="195.5" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="12" font-weight="400" fill="#111827">信噪比极低、样本开销极大</text>
+<rect x="555" y="35" width="240" height="225" rx="8" fill="#ecfdf5" stroke="#16a34a" stroke-width="1.6"/>
+<text x="675.0" y="105.5" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="12" font-weight="700" fill="#111827">3. 在线蒸馏 OPD (黄金交叉)</text>
+<text x="675.0" y="123.5" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="12" font-weight="400" fill="#111827"></text>
+<text x="675.0" y="141.5" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="12" font-weight="400" fill="#111827">采样源：学生自己 (On-Policy)</text>
+<text x="675.0" y="159.5" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="12" font-weight="400" fill="#111827">反馈粒度：强教师逐 Token 密集指导</text>
+<text x="675.0" y="177.5" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="12" font-weight="400" fill="#111827">精确给出每步 KL 错位方向</text>
+<text x="675.0" y="195.5" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="12" font-weight="400" fill="#111827">零稀疏奖励悬崖 + 最高效率 [V]</text>
+</svg>

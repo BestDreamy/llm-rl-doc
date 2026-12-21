@@ -1,0 +1,203 @@
+# 从 DPO 到 On-Policy Distillation（OPD）
+
+{% hint style="info" %}
+**本课目标**
+
+  - 推导 DPO（Direct Preference Optimization）的闭式隐式奖励公式，理解其如何绕过显式 Reward Model 与在线采样；
+
+  - 剖析 DPO 出现 Reward Hacking 与似然坍缩（Likelihood Displacement、长度膨胀、OOD 过拟合）的机理，掌握 SimPO、IPO、Cal-DPO 与迭代在线 DPO 等修复方案；
+
+  - 深入理解 On-Policy Distillation（OPD）如何结合“学生在线采样”与“教师逐 token 密集逆 KL 反馈”，克服 SFT 的曝光偏差与传统 RL 的稀疏奖励困境；
+
+  - 掌握 OPD 在小模型推理压缩、多教师专家融合、持续学习与 Agentic 场景中的典型应用。
+
+{% endhint %}
+
+在 PPO 与 GRPO 等纯在线强化学习之外，大语言模型后训练中还存在两类极具性价比的技术路线：一类是以 <strong>DPO</strong> 为代表的离线直接偏好优化，它省去了昂贵的在线 Rollout 与 Reward Model 显存开销；另一类是以 <strong>On-Policy Distillation（OPD）</strong> 为代表的在线策略蒸馏，它介于 SFT 与 RL 之间，已成为 2025–2026 年推理模型降维压缩与多能力整合的核心手段。本章剖析这两条路线的数学本质、失效边界与工程实战技巧。
+
+## DPO 原理与隐式 Reward 推导
+
+### 从 KL 正则化 RL 目标到闭式最优策略
+
+考虑标准的 KL 正则化 RLHF 优化目标：
+
+$$
+\max_{\pi_\theta} \ \E_{x \sim \mathcal{D},\, y \sim \pi_\theta(\cdot \mid x)}\big[ r(x, y) \big] - \beta \, D_{\mathrm{KL}}\big(\pi_\theta(y \mid x) \parallel \pi_{\text{ref}}(y \mid x)\big)
+$$
+
+通过拉格朗日乘子法与配分函数归一化，该目标存在唯一的解析最优解 $$\pi^*$$：
+
+$$
+\pi^*(y \mid x) = \frac{1}{Z(x)} \pi_{\text{ref}}(y \mid x) \exp\left(\frac{1}{\beta} r(x, y)\right), \qquad Z(x) = \sum_y \pi_{\text{ref}}(y \mid x) \exp\left(\frac{1}{\beta} r(x, y)\right)
+$$
+
+对两边取对数并整理出 $$r(x, y)$$，即得到任意给定策略 $$\pi$$ 所对应的<strong>重参数化奖励表达式</strong>：
+
+{% hint style="warning" %}
+**关键点**
+
+DPO 定义的<strong>隐式奖励（Implicit Reward）</strong>为：
+
+$$
+r_\theta(x, y) = \beta \log \frac{\pi_\theta(y \mid x)}{\pi_{\text{ref}}(y \mid x)} + \beta \log Z(x)
+$$
+
+将其代入 Bradley-Terry 成对偏好模型 $$P(y_w \succ y_l \mid x) = \sigma\big(r(x, y_w) - r(x, y_l)\big)$$ 时，难以计算的配分函数项 $$\beta \log Z(x)$$ 在作差中<strong>精确消去</strong>！由此直接得到 DPO 损失函数：
+
+$$
+\mathcal{L}_{\text{DPO}}(\theta) = -\E_{(x, y_w, y_l) \sim \mathcal{D}}\left[ \log \sigma\left( \beta \log \frac{\pi_\theta(y_w \mid x)}{\pi_{\text{ref}}(y_w \mid x)} - \beta \log \frac{\pi_\theta(y_l \mid x)}{\pi_{\text{ref}}(y_l \mid x)} \right) \right]
+$$
+
+{% endhint %}
+
+观察 $$\mathcal{L}_{\text{DPO}}$$ 的梯度：
+
+$$
+\nabla_\theta \mathcal{L}_{\text{DPO}}(\theta) = -\beta \, \mathbb{E} \Big[ \underbrace{\sigma\big(\hat{r}_\theta(x, y_l) - \hat{r}_\theta(x, y_w)\big)}_{\text{自适应错分权重}} \cdot \big( \nabla_\theta \log \pi_\theta(y_w \mid x) - \nabla_\theta \log \pi_\theta(y_l \mid x) \big) \Big]
+$$
+
+其中 $$\hat{r}_\theta(x, y) = \beta \log \frac{\pi_\theta(y\mid x)}{\pi_{\text{ref}}(y\mid x)}$$。这说明 DPO 本质上是在最大化优选回答 $$y_w$$ 与劣选回答 $$y_l$$ 之间的隐式奖励差值（Margin）。
+
+## DPO 会不会 Reward Hacking？失效模式与解决策略
+
+<strong>答案是肯定的：DPO 不仅会发生隐式 Reward Hacking，而且由于完全脱离了在线采样验证，其分布外（OOD）过拟合比在线 PPO 更加隐蔽。</strong>典型表现为以下三类病灶（图 3.1）：
+
+![](assets/s1-01-dpo-opd-1.svg)
+
+*图 3.1　DPO 隐式奖励的三大典型 Reward Hacking 与退化机理*
+
+1.  <strong>长度膨胀（Length Exploitation）</strong>：序列对数概率 $$\log \pi_\theta(y\mid x) = \sum_{t=1}^{|y|} \log \pi_\theta(y_t\mid \dots)$$ 天然与长度 $$|y|$$ 线性相关；且开源偏好数据集中 $$y_w$$ 普遍比 $$y_l$$ 更长、更啰嗦。模型只需学到“输出更长、更工整的模板即可获得更高隐式奖励 margin”，便会出现答非所问的冗余废话。
+
+2.  <strong>似然位移 / 双双下跌（Likelihood Displacement）</strong>：由于梯度是 $$\nabla \log \pi(y_w) - \nabla \log \pi(y_l)$$，当 $$y_w$$ 与 $$y_l$$ 前缀高度相似或表示空间存在耦合时，梯度往往倾向于<strong>大幅拉低 $$\pi_\theta(y_l)$$ 的概率，同时顺带把 $$\pi_\theta(y_w)$$ 的概率也往下拉</strong>（只要 $$y_l$$ 跌得更快，Margin 依然增大！）。被排挤出来的概率质量并不会流向 $$y_w$$，而是泄洪到训练集中未见过的 OOD 尾部或重复循环 token 上，导致生成退化。
+
+3.  <strong>极限过拟合与 $$\beta$$ 失灵</strong>：在有限偏好集上多轮训练时，Sigmoid 损失驱使 $$\hat{r}(y_w) - \hat{r}(y_l) \to +\infty$$，隐式奖励在未见分布上剧烈外推。相比之下，在线 PPO 有实时采样的新分布与外部验证器（或集成 RM）把关，而纯离线 DPO 对自己生成的错解浑然不知。
+
+### 工程与算法解决策略
+
+针对上述 Hacking 问题，业界演化出五类行之有效的改进方法：
+
+| 方法 | 核心改进公式/机制 | 主要解决的病灶 |
+| :--- | :--- | :--- |
+| <strong>R-DPO / Length-Norm</strong> | 隐式奖励除以长度 $$\frac{1}{|y|}\log\frac{\pi_\theta}{\pi_{\text{ref}}}$$ 或在 Margin 中减 $$\alpha(|y_w|-|y_l|)$$ | 显式消除长回答偏好作弊 |
+| <strong>SimPO</strong> | 无 $$\pi_{\text{ref}}$$，直接用平均对数似然 $$\frac{\beta}{|y|}\log\pi_\theta(y\mid x)$$ 加目标间隔 $$\gamma$$ | 同时省去 Ref 显存与长度偏置 |
+| <strong>IPO</strong> | 用平方回归 $$\big(\log\frac{\pi_\theta(y_w)\pi_{\text{ref}}(y_l)}{\pi_{\text{ref}}(y_w)\pi_\theta(y_l)} - \frac{1}{2\tau}\big)^2$$ 替代 unbounded log-sigmoid | 防止 Margin 趋于无穷导致确定性坍缩 |
+| <strong>DPO + SFT (NLL 正则) / Cal-DPO</strong> | 总损失叠加 $$-\lambda_{\text{nll}}\frac{\log \pi_\theta(y_w\mid x)}{|y_w|}$$，或校准绝对奖励尺度 | 锚定 $$y_w$$ 似然，彻底堵死 Likelihood Displacement |
+| <strong>Iterative / Online DPO</strong> | 每训若干步用当前 $$\pi_\theta$$ 在线采样新 $$(y_1, y_2)$$ 并由 Judge/Verifier 重标正负对 | 消除离线 OOD 盲区，逼近在线 RL 效果 |
+
+{% hint style="danger" %}
+**常见误区**
+
+实践中使用纯 DPO 时，最常见的报警信号是：训练集隐式 Reward Accuracy 飙升至 99% 以上、$$\hat{r}(y_w) - \hat{r}(y_l)$$ 持续扩大，但观察日志里的 `logps/chosen`（即 $$\log \pi_\theta(y_w)$$）却一路单调下降！一旦出现 `logps/chosen` 下滑，务必立即加入 $$\lambda \in [0.05, 0.2]$$ 的 NLL 正则项或切换为 Cal-DPO/Online DPO。
+
+{% endhint %}
+
+## On-Policy Distillation（OPD）：原理、优势与应用
+
+### SFT、传统 RL 与 OPD 的三角定位
+
+传统的知识蒸馏（Off-Policy Distillation / SFT）让教师生成静态语料 $$(x, y_T)$$，学生做交叉熵训练。这存在致命的<strong>曝光偏差（Exposure Bias）</strong>：推理时学生一旦某一步自己输出了一个偏离教师语料的 token，就会落入教师从没示范过的陌生前缀状态 $$s'_t$$，随后雪崩式出错。而传统稀疏 RL（PPO/GRPO）虽然是在学生自己踩出的状态（On-Policy）上学习，却只能等到几千 token 结束时拿到一个冷冰冰的 $$0/1$$ 标量总分，信用分配极为低效。
+
+<strong>On-Policy Distillation（OPD）</strong>精确补齐了这两块短板（图 3.2）：
+
+1.  <strong>学生在线采样（On-Policy Rollout）</strong>：由当前学生策略 $$\pi_\theta$$ 自己生成完整轨迹 $$y \sim \pi_\theta(\cdot \mid x)$$，暴露出学生真实会犯错的薄弱分支；
+
+2.  <strong>教师密集打分（Dense Token-Level Feedback）</strong>：将 $$(x, y)$$ 送入冻结的强教师模型 $$\pi_T$$ 执行一次前向传播，计算逐 token 的<strong>逆 KL 散度（Reverse KL）</strong>或词表级分布对齐损失：
+
+    $$
+\mathcal{L}_{\text{OPD}}(\theta) = \E_{x \sim \mathcal{D},\, y \sim \pi_\theta(\cdot \mid x)} \left[ \sum_{t=1}^{|y|} D_{\mathrm{KL}}\big( \pi_\theta(\cdot \mid x, y_{<t}) \parallel \pi_T(\cdot \mid x, y_{<t}) \big) \right]
+$$
+
+      在工程上（如 Qwen3 技术报告与 Thinking Machines Lab 的实现），为避免保存全词表梯度开销，也可等价写成策略梯度形式：令每步 token 级优势为 $$\hat{A}_t = \log \pi_T(y_t \mid x, y_{<t}) - \log \pi_\theta(y_t \mid x, y_{<t})$$（或叠加稀疏结果奖 $$R_{\text{outcome}}$$），用不更新 $$\log\pi_T$$ 的样本级/token 级逆 KL 梯度更新学生！
+
+![](assets/s1-01-dpo-opd-2.svg)
+
+*图 3.2　SFT、传统 RL 与 On-Policy Distillation（OPD）的采样策略与反馈密度对比*
+
+| 范式 | 采样分布 | 反馈信号粒度 | 核心优劣势 |
+| :--- | :--- | :--- | :--- |
+| SFT / Off-Policy KD | 教师静态轨迹（Off-Policy） | 密集（逐 token） | 训练简单，但学生遇到自产 OOD 前缀时分布崩溃 |
+| 传统 RL（GRPO/PPO） | 学生在线轨迹（On-Policy） | 稀疏（序列级 $$0/1$$ 或标量） | 能超越教师探索，但样本复杂度高、长程信用分配极慢 |
+| <strong>OPD</strong> | <strong>学生在线轨迹（On-Policy）</strong> | <strong>密集（逐 token 逆 KL）</strong> | <strong>每步都能告诉学生“这里开始想歪了”，算力效率比纯 RL 高 10$$\times$$ 以上</strong> |
+
+### OPD 的核心工程应用与局限
+
+在 2025–2026 年大模型后训练中，OPD 已渗透到四大主流应用场景：
+
+1.  <strong>推理小模型高效压缩（如 Qwen3、DeepSeek-V4-Flash）</strong>：用大推理模型做教师，对小参数量基座/SFT 模型实施 OPD。实验表明（Qwen3 报告与 Thinking Machines Lab 复现），在 AIME、LiveCodeBench 等难题上，OPD 只需纯 RLVR 不到 $$1/10$$ 的 GPU-Hours 即可追平甚至超过纯 RL 训出的同尺寸模型，且能忠实保留自我验证与回溯推理模式。
+
+2.  <strong>多专家融合（Multi-Teacher Specialist-to-Generalist）</strong>：DeepSeek-V3.2 与 V4 的核心范式之一——先分别为数学、代码、Agent、逻辑推理训练专精 RL 教师模型，再用 OPD 把多个教师各自领域的高密度策略同时在线蒸馏回单一通用旗舰或轻量化模型，彻底解决不同领域 RL 联合训练时的梯度打架问题。
+
+3.  <strong>领域持续学习与防遗忘（Continual Learning）</strong>：Thinking Machines Lab 证明，在模型学习新领域知识时容易发生通用指令遵循与推理能力退化；用原基座/对齐模型在通用 Prompt 集上作为教师实施 OPD（或与领域训练混合），可以以极低代价实现“无损能力恢复”。
+
+4.  <strong>Agentic 多轮交互与工具使用压缩</strong>：长程 Agent 失败率高，纯端到端 RL 探索沙箱极慢；OPD 让小 Agent 在沙箱里真实尝试，由强 Agent 教师在每轮工具调用和参数 JSON 构造处给出逐 token 密度纠正，精准修复小模型的“工具语法幻觉”与“死循环纠错”。
+
+{% hint style="danger" %}
+**常见误区**
+
+<strong>OPD 的核心前提与边界</strong>：（1）学生能力上限受制于教师（无法凭空超越教师群体，且需要学生先通过少量 SFT 热启动使其“思维模式/格式模板”与教师兼容，否则全序列处于教师极低概率区会导致逆 KL 梯度噪声过大，需配合 Top-$$K$$ 支集截断或混合结果奖）；（2）推理期需要额外驻留教师模型执行 Prefill 前向（虽然可与奖励评估异步流水线化或使用 FP8 教师推理服务，但仍带来比纯规则 RLVR 更高的前向算力与跨节点通信成本）。
+
+{% endhint %}
+
+{% hint style="info" %}
+**Agentic RL 场景差异**
+
+<strong>Agentic 场景下的 DPO 与 OPD 差异</strong>：在多轮工具交互中，直接做 Step-level/Trajectory-level DPO 极难构建同前缀严格配对的正负样本（环境反馈一旦分叉，后续状态完全不同）；而 <strong>OPD 天然适配多轮 Agentic</strong>：只需要学生与环境真实跑完一条轨迹（中间包含环境返回 $$o_t$$），在计算逆 KL 时对环境观测 token 屏蔽掩码（$$m_t = 0$$），教师模型仅需一次长上下文 Prefill 即可给学生全程每一轮的思考与工具调用动作打出密集纠正信号，完全不需要构造人工配对样本。
+
+{% endhint %}
+
+{% hint style="info" %}
+**本章小结**
+
+1.  DPO 利用 KL 正则 RL 最优解消去配分函数，得到隐式奖励 $$\hat{r}_\theta = \beta \log \frac{\pi_\theta}{\pi_{\text{ref}}}$$；但离线对比存在长度作弊、Likelihood Displacement（正负样本概率同时下跌）与 OOD 过拟合三类 Reward Hacking。
+
+2.  工程上通过 SimPO/长度归一化、IPO 有界回归、叠加 NLL 正则（Cal-DPO）以及 Iterative Online DPO 解决 DPO 失效。
+
+3.  OPD 以“学生 On-Policy 采样 + 教师密集逐 token 逆 KL 反馈”兼顾 SFT 的密集信号与 RL 的曝光一致性，已成为多专家合成通用模型（DeepSeek-V4）、推理压缩（Qwen3）及 Agentic 纠偏的标配工具。
+
+{% endhint %}
+
+## 思考题与追问
+
+1.  <strong>【A10 原题】</strong> DPO 的 reward 是什么？它会不会发生 reward hacking？工程上如何解决？
+
+2.  <strong>【A17 原题】</strong> OPD（On-Policy Distillation）相比于传统 RL 和 SFT 有哪些改进？实际中有哪些典型应用？
+
+## 参考答案、Agentic 对比与追问延伸
+
+### 第 1 题（A10）：DPO 的 reward 是什么，会不会 reward hacking，如何解决？
+
+<strong>核心回答</strong>：由 KL 正则化 RL 最优解 $$\pi^* \propto \pi_{\text{ref}}\exp(r/\beta)$$ 反推，DPO 的隐式奖励为 $$r_\theta(x,y) = \beta \log \frac{\pi_\theta(y\mid x)}{\pi_{\text{ref}}(y\mid x)} + \beta \log Z(x)$$，其中配分函数在成对作差时抵消。<strong>它会发生显式的隐式 Reward Hacking 与分布退化</strong>：（1）长度作弊（未归一化长度导致堆砌长文本抬高对数似然差）；（2）Likelihood Displacement（同时压低 $$y_w$$ 和 $$y_l$$ 概率，把质量挤进 OOD 尾部）；（3）静态数据集无法覆盖策略更新后的 OOD 生成区。解决方案包括：SimPO/长度归一化消除长度偏置、IPO 防止无限 Margin 过拟合、叠加 $$y_w$$ 的 SFT/NLL 损失锚定似然（Cal-DPO）、以及演化为多轮 Iterative/Online DPO。
+
+  - <strong>追问 1：为什么训练 DPO 时经常观察到 `rewards/margins` 在涨，但 `logps/chosen` 和 `logps/rejected` 同时下降？</strong>
+
+      答：从梯度 $$\nabla \log \pi(y_w) - \nabla \log \pi(y_l)$$ 看，只要在表示空间上“压低 $$y_l$$ 顺便连累 $$y_w$$ 少跌一点”比“专门抬高 $$y_w$$”更容易降低全局损失，优化器就会走这条捷径（特别是 $$y_w, y_l$$ 共享高概率前序结构或模型容量受限时）。被挤出的概率质量会流向低概率无效词。加权少量 $$y_w$$ 的交叉熵损失（$$-\lambda \log \pi_\theta(y_w\mid x)$$）可以直接锁住 $$y_w$$ 似然。
+
+  - <strong>追问 2：SimPO 去掉了 $$\pi_{\text{ref}}$$ 难道不会放任策略漂移乱说话吗？</strong>
+
+      答：SimPO 把长度平均对数似然本身当成隐式奖励 $$\frac{\beta}{|y|}\log\pi_\theta(y\mid x)$$ 并引入目标间隔 $$\gamma$$，同时通过极小的学习率和严格限制的 Epoch 数（通常 1–2 epoch）做软约束；优点是显存直降（省掉整个 Ref 模型），缺点是对学习率和数据集质量更加敏感，一旦训过头更容易偏离原始语言分布，因此常搭配 SFT 损失或早期停止。
+
+  - <strong>Agentic RL 差异</strong>：多轮 Agent 轨迹不能像单轮问答那样简单套用整条轨迹的 DPO，因为环境返回 $$o_t$$ 不是模型可控动作。如果直接把 $$o_t$$ 也算进 $$\log \pi_\theta(y\mid x)$$，DPO 的隐式奖励就会包含“环境碰巧返回一个有利报错”的随机噪声！在 Agentic 场景下必须使用 Step-level/Action-masked DPO（只对 Assistant token 累加算子）或直接转向 Online GRPO / OPD。
+
+### 第 2 题（A17）：OPD 相比于传统 RL / SFT 的改进，有哪些 OPD 的应用？
+
+<strong>核心回答</strong>：OPD 实现了“<strong>学生在线采样（On-Policy）+ 教师逐 token 密集逆 KL 监督（Dense Feedback）</strong>”的结合：（1）相比 SFT/离线蒸馏，学生直接在自己真实访问到的前缀状态下纠偏，消除了 Exposure Bias（曝光偏差）并利用 Reverse KL 避免模式覆盖幻觉；（2）相比传统 RL（PPO/GRPO），OPD 用每步教师分布差替代了稀缺的序列末尾 0/1 标量奖励，解决了长 CoT 信用分配难题，样本效率和算力效率通常高出一个数量级。典型应用包括：推理模型小尺寸压缩（Qwen3、DeepSeek-V4-Flash）、多领域 RL 专家向单一通用模型汇聚（Multi-Teacher Distillation）、持续学习防遗忘恢复（Thinking Machines Lab），以及 Agentic 工具语法与恢复动作纠偏。
+
+  - <strong>追问 1：为什么在 OPD 中一般用 Reverse KL $$D_{\mathrm{KL}}(\pi_\theta \parallel \pi_T)$$ 而不是 Forward KL $$D_{\mathrm{KL}}(\pi_T \parallel \pi_\theta)$$？</strong>
+
+      答：学生 $$\pi_\theta$$ 正在自己采样的位置 $$y_t \sim \pi_\theta$$ 上求梯度，用 Reverse KL 能直接根据“教师在学生选出的这条分支上的真实对数概率”做重加权（即直接给出 $$\log \pi_T(y_t) - \log \pi_\theta(y_t)$$ 作为 token 级优势，甚至无需显式读取完整 150k 词表做梯度回传，只需一次教师前向查出采样 token 或 Top-$$K$$ 概率即可）；而且 Reverse KL 具有 Mode-seeking 特性，能使容量较小的学生模型集中掌握教师最稳妥的主流推理策略，而不去勉强拟合小模型吃不下的多峰长尾。
+
+  - <strong>追问 2：OPD 能替代 RLVR 吗？如果教师和学生“思维习惯”很不一样怎么办？</strong>
+
+      答：不能完全替代，OPD 的能力天花板被教师锁死，突破前沿推理边界仍必须由顶级模型先跑 RLVR。此外，若直接拿未对齐思维格式的 Base 模型当学生去跟强推理教师做 OPD，学生最初采样出的前缀在教师眼里全是胡言乱语，会导致逆 KL 梯度爆炸；因此工程标准流程是<strong>“先少量教师轨迹 SFT 热启动对齐思维模板 $$\to$$ 再做 OPD 精准消偏 $$\to$$ 最后视需要接少量 RLVR 突破微调”</strong>。
+
+  - <strong>Agentic RL 差异</strong>：在 Agentic 蒸馏中，学生与真实环境交互生成的观察 $$o_t$$（如报错栈、HTML 片段）必须严格 Mask 掉（不计算 KL 梯度），只对模型自己的思考与工具调用 Action token 做 OPD。更有价值的是，OPD 非常适合作为 <strong>Context Compression / Prompt Distillation</strong>：教师可以带着冗长的 Few-shot 工具手册与 System Prompt 做判断，而学生不带冗长提示词直接在线跑，通过 OPD 把昂贵的上下文推理规则内化进小模型权重，大幅降低线上推理成本。
+
+## 延伸阅读
+
+  - R. Rafailov et al. <em>Direct Preference Optimization: Your Language Model is Secretly a Reward Model</em>. NeurIPS 2023.
+
+  - Y. Meng et al. <em>SimPO: Simple Preference Optimization with a Reference-Free Reward</em>. NeurIPS 2024.
+
+  - Thinking Machines Lab. <em>On-Policy Distillation</em>. Technical Blog, 2025.
+
+  - Qwen Team. <em>Qwen3 Technical Report</em>. arXiv:2505.09388, 2025.

@@ -1,0 +1,187 @@
+\chapter{\code{slime} 与 \code{AReaL} 架构深度剖析}
+
+\begin{goal}
+\begin{itemize}
+  \item 从系统瓶颈诊断哲学切入，深度剖析两大明星开源框架 \textbf{AReaL} 与 \textbf{slime} 对 RL Rollout 瓶颈截然不同却殊途同归的洞察；
+  \item 沿着完整一条轨迹从 Prompt 池出发到权重回流的全路径，彻查 \textbf{slime 内部数据流、Megatron-LM 原生深度集成机制以及 Loss 精确实现细节}；
+  \item 理解二者各自在长程思维链、千亿 MoE 与 Multi-Turn Agentic RL（TITO）场景下的架构优劣势。
+\end{itemize}
+\end{goal}
+
+如果说早期的 RL 框架（如早版 TRL、朴素 DeepSpeed-Chat）还停留在把 HuggingFace \code{generate()} 与 PyTorch Trainer 用胶水脚本粘在一起的“手工作坊阶段”，那么 \textbf{AReaL} 与 \textbf{slime} 则代表了 2025--2026 年大模型 RL 架构演进的最高工程水准——它们不约而同把重点锚定在了最消耗算力的 \textbf{Rollout 系统吞吐与训推一体化闭环}上，却基于不同的核心判断走出了两套极具代表性的架构体系。
+
+\section{核心问题 I13：AReaL 与 slime 对 RL Rollout Bottleneck 的理解有何不同？}
+\label{s6-01:sec-areal-vs-slime}
+
+面对“70\%$\sim$90\% 训练时间耗在 Rollout 上”这一同一个现象，AReaL 与 slime 团队给出的\textbf{根因归属（Bottleneck Diagnosis）与首要发力点截然不同}（表~\ref{s6-01:tab-areal-vs-slime} 与图~\ref{s6-01:fig-areal-vs-slime}）：
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[
+  bx/.style={draw, rounded corners, fill=#1, minimum width=5.0cm, minimum height=1.45cm, align=left, text width=4.75cm, font=\footnotesize},
+  >=Stealth]
+  % AReaL side
+  \node[font=\small\bfseries, blue!80!black] at (0, 2.55) {AReaL：聚焦“同步栅栏与时间维长尾气泡”};
+  \node[bx=blue!8] (a1) at (0, 1.45) {\textbf{核心诊断}：\\全局 Sync Barrier 强迫 95\% 集群等待 5\% 极长序列；共卡切分令推理与训练轮流闲置。};
+  \node[bx=blue!12] (a2) at (0, -0.35) {\textbf{核心药方（算法—系统协同）}：\\1. 全异步流式生产—消费双池，彻底零 Wait；\\2. 可中断 Partial Rollout 跨版本接续；\\3. \textbf{Decoupled PPO 算法}原生消化多步 Staleness！};
+  \draw[->, very thick, blue!70] (a1.south) -- (a2.north);
+
+  % slime side
+  \node[font=\small\bfseries, green!55!black] at (6.2, 2.55) {slime：聚焦“引擎级前缀吞吐、MoE 同步与工业解耦”};
+  \node[bx=green!8] (s1) at (6.2, 1.45) {\textbf{核心诊断}：\\推理侧前缀重算冗余与长尾抢占；Megatron MoE 大模型权重回传慢、与多轮 Agent 集成僵硬。};
+  \node[bx=green!12] (s2) at (6.2, -0.35) {\textbf{核心药方（引擎原生极致协同）}：\\1. SGLang + `sgl-router` 最大化 Radix 复用与 DeepEP；\\2. \textbf{APRIL 主动过采样中止}控近 On-Policy 鲜度；\\3. \textbf{CUDA IPC 桶化权重传输} + TITO 多轮原生支持！};
+  \draw[->, very thick, green!60!black] (s1.south) -- (s2.north);
+\end{tikzpicture}
+\caption{AReaL 与 slime 对 RL Rollout 瓶颈的诊断视角与架构演进对比}
+\label{s6-01:fig-areal-vs-slime}
+\end{figure}
+
+\begin{table}[htbp]
+\centering
+\caption{AReaL 与 slime 的核心系统哲学、瓶颈认知与技术栈对照}
+\label{s6-01:tab-areal-vs-slime}
+{\small
+\begin{tabularx}{\textwidth}{lXX}
+\toprule
+剖析维度 & AReaL（Ant / InclusionAI） & slime（THUDM / 智谱及社区） \\
+\midrule
+对 Rollout 瓶颈的第一性诊断 & \textbf{调度同步阻塞（Sync Barrier）与尾延迟长尾木桶效应}——只要还要等整批最慢样本全部生成完才能进训练，集群利用率必崩 & \textbf{单卡/多卡引擎效率、权重同步滞后与多轮 Agent 胶水瓶颈}——推理速度本身不够快、长前缀重复算、千亿 MoE 与 Megatron 训推对接难 \\
+解决长尾的招牌武器 & \textbf{全异步流式无阻塞 + Interruptible Partial Rollout}（允许任何一条长链跨越多次权重版本接力跑完） & 同步/异构兼备，异步下核心亮牌是 \textbf{APRIL（Active Partial Rollouts）}（多发少收、主动 \code{/abort\_request} 长尾）+ 灵活水平弹性扩缩 \\
+算法层如何配合 & 发明 \textbf{Decoupled PPO} 目标函数 + 队列 Staleness 上限控制，让 Trainer 稳吃陈旧度 $2\sim 4$ 步的纯异步样本 & 强调\textbf{高度可插拔的近 On-Policy 鲜度控制}与算法精度保护（原生集成 TIS / IcePop / GSPO / R3 Keep Routing） \\
+对 Megatron / 推理引擎耦合度 & 高度抽象与标准化：支持接 SGLang/vLLM 与 Megatron/FSDP2，通过抽象 Controller 解耦调度器与底层引擎 & \textbf{极度垂直深度共生 SGLang + Megatron-LM}：将 \code{sgl-router}、CUDA IPC Bucketed Sync、DeepEP、FP8 与自定义 TITO Generate 一体打通 \\
+最擅长典型场景 & 长思考 CoT 方差极大、极度追求单集群最高样本吞吐、且团队能够接受有界 Off-policy 异步演进的 RLVR 训练 & 千亿级稀疏 \textbf{MoE RL}、需要高并发 Radix 前缀复用的 \textbf{Multi-Turn Agentic RL}，以及必须高度对齐 Megatron 工业训推精度的场景 \\
+\bottomrule
+\end{tabularx}}
+\end{table}
+
+简言之，\textbf{AReaL 像一位宏观流式分布式系统架构师}——用完全打破同步边界、结合算法创新（Decoupled PPO）强行消化多步异步误差的方式彻底抹平一切等待气泡；而 \textbf{slime 则像一位深耕 SGLang 与 Megatron 底层指令集的硬核性能极客}——围绕 SGLang RadixAttention、Tensor-Bucket CUDA IPC、\code{sgl-router} 和 APRIL 过采样把单卡极限、千亿 MoE 训推对齐以及 Agentic TITO 多轮管道擦亮到极致！
+
+\section{核心问题 I15：slime 数据怎么流，Megatron 怎么结合，Loss 怎么算？}
+\label{s6-01:sec-slime-internals}
+
+下面沿数据从无到有、再反哺权重的一整圈生命周期，完整拆解 \textbf{\code{slime} 框架}（图~\ref{s6-01:fig-slime-flow}）的三大核心内核模块。
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[
+  nd/.style={draw, rounded corners, fill=#1, minimum width=2.45cm, minimum height=1.1cm, align=center, font=\footnotesize},
+  >=Stealth]
+  \node[nd=gray!12] (ds) at (0, 2.0) {\textbf{1. Rollout Manager}\\取 Prompt 组 $(x\times G)$\\调度自定义 Generate};
+  \node[nd=blue!10] (sgl) at (3.6, 2.0) {\textbf{2. sgl-router + SGLang}\\Radix 复用前缀\\支持 APRIL 中止与 \textbf{TITO}};
+  \node[nd=orange!10] (rm) at (7.2, 2.0) {\textbf{3. Verifier / Sandbox}\\沙盒代码执行/数学验证\\产出 $R_i$ 与 \code{loss\_mask}};
+  \node[nd=yellow!12] (buf) at (7.2, 0.0) {\textbf{4. Data Buffer}\\存储标准 `Sample` 对象\\动态过滤 + 优势计算 $\hat{A}_i$};
+  \node[nd=green!12] (meg) at (3.6, 0.0) {\textbf{5. Megatron-LM Actor}\\均衡打包 Sequence Pack\\5D 并行前向/Loss/反向};
+  \node[nd=purple!10] (sync) at (0, 0.0) {\textbf{6. Weight Sync}\\连续张量分桶 (Bucketing)\\\textbf{CUDA IPC} / RDMA 回推};
+
+  \draw[->, thick] (ds) -- (sgl);
+  \draw[->, thick] (sgl) -- (rm);
+  \draw[->, thick] (rm) -- (buf);
+  \draw[->, thick] (buf) -- (meg);
+  \draw[->, thick] (meg) -- (sync);
+  \draw[->, thick, dashed, purple!70] (sync) -- (ds);
+\end{tikzpicture}
+\caption{\code{slime} 框架端到端全闭环数据流与权重同步架构}
+\label{s6-01:fig-slime-flow}
+\end{figure}
+
+\subsection{一、slime 内部的数据流（Data Flow）}
+
+\code{slime} 通过 Ray 将系统干净地划分为三个独立协作平面：\textbf{Rollout Plane（SGLang + Router）}、\textbf{Data Buffer Plane（中央数据缓冲区）} 与 \textbf{Training Plane（Megatron / FSDP）}：
+\begin{enumerate}
+  \item \textbf{Prompt 采样与分发}：\code{Rollout Manager} 从数据集中拉取一批原始 Prompt（或 Agent 任务初始环境配置），支持开启 \textbf{Over-Provisioning（如 APRIL 目标收集 32 组但并发投递 48 组请求）}，经由负载均衡、支持前缀粘性路由的 \textbf{\code{sgl-router}} 分发给背后多个独立的 SGLang 引擎实例；
+  \item \textbf{SGLang 原生生成与 TITO 轨迹录制}：对于单轮推理，SGLang 一次性生成响应并同时回传真实采样概率 \code{rollout\_logprobs}（以及可选的 R3 专家路由编号）；对于多轮 Agentic RL，用户注册一个极其轻量独立的异步 Python \code{custom\_generate\_fn}，通过 \textbf{TITO（Token-In Token-Out）} 接口直接向 \code{sgl-router} 递送精确 Token ID 数组而非反复经过不可靠的 \code{apply\_chat\_template} 编解码，彻底杜绝多轮拼接出现“Retokenization Drift（Token 边界漂移错位）”；
+  \item \textbf{异步环境打分与长尾主动中止（APRIL）}：每生成一条或一轮便立即进入非阻塞异步 Verifier（规则校验 / 远程沙盒 / ORM 模型）。在 APRIL 模式下，一旦达标数量集齐，Controller 立刻调用 SGLang \code{/abort\_request} 中止拖后腿请求、释放 KV 显存并回收前缀封装进完整或未完的 \code{Sample} 结构；
+  \item \textbf{Data Buffer 统一汇总、动态过滤与 Advantage 计算}：所有带有 \code{[tokens, loss\_mask, rollout\_logp, reward, version]} 的 \code{Sample} 对象流入集中式 \code{Data Buffer}（由中心控制面或自定义筛选插件接管）。在这里就地完成：组内全对/全错样本剔除（DAPO Dynamic Sampling）、GRPO / Reinforce++ 优势计算 $\hat{A}_i$，随后按 Megatron 各数据并行组（DP）需要切分并排序打包下发。
+\end{enumerate}
+
+\subsection{二、slime 是如何与 Megatron-LM 深度结合的？}
+
+区别于很多早期框架仅仅把 HuggingFace FSDP 当成主力、对 Megatron 仅作粗糙外包，\code{slime} \textbf{从设计之初就将 Megatron-LM 作为头等公民训练后端}，重点攻克了三大耦合硬骨头：
+
+\begin{enumerate}
+  \item \textbf{5D 并行变长 Sequence Packing 与 DP/PP 负载均衡（Load-Balanced Data Dispatch）}：在把不同长度轨迹喂进 Megatron 前，\code{slime} 利用启发式负载均衡算法（如 \textbf{Karmarkar-Karp 算法}）将各种长短不一的 \code{Sample} 动态组合拼装为总 token 数几乎严格相等的多个 Micro-Batch。这不仅通过 FlashAttention \code{cu\_seqlens} 实现了接近 100\% 有效算力 Packing，还防止在开启 \textbf{PP（流水并行）与 CP（上下文并行）} 时因为某个 DP Rank 分到过长样本而导致全机同步等待；
+  \item \textbf{原生打通 DeepEP、FP8 与 R3（Keep Routing）}：依托 Megatron-Core 算子栈，无缝支持千亿稀疏 MoE 的 EP 专家并行与训练/推理高精度控制，并能接收来自 SGLang 的推理期路由索引钩子进行强一致性训练重算；
+  \item \textbf{核心黑科技：Flattened Tensor-Bucketed Weight Sync（扁平化分桶权重极速回流）}！
+  这是最容易卡脖子之处——Megatron 里模型权重按 5D 并行高度切碎（TP+PP+EP），而 SGLang 侧可能跑着一套完全不同的并行拓扑（比如 Attention DP + Wide-EP + 不同 TP 度），直接逐个张量 RPC 传输成千上万个参数片会拖垮系统！\code{slime} 的工程解法极其优雅：
+  \begin{itemize}
+    \item Trainer 更新完优化器后，先把本地属于相同并行形态的小张量碎片\textbf{按统一配置拼装并合并打包进若干个连续大内存块（Flattened Contiguous Buckets，例如每桶 512 MB）}，再按需在局部做轻量化 Gather 转换布局（如恢复完整 Attention/FFN）；
+    \item \textbf{共卡模式（Colocated）}：Trainer 将权重切片通过 \textbf{CUDA IPC 句柄（\code{cudaIpcGetMemHandle}）零拷贝内存直接分享给同卡上的 SGLang 实例}（无需经过 Host 内存也不走网络），使几十 GB 参数刷新在 \textbf{数百毫秒到 1 秒内毫秒级完成}；随后立刻销毁临时 Bucket、让训练侧 \code{offload} 或释放显存把 HBM 还给推理；
+    \item \textbf{分离模式（Disaggregated）}：则使用预先建好的一条专用 \textbf{NCCL 广播组（Flattened Bucket NCCL Broadcast / RDMA）} 从 Megatron Rank 0/Source Bucket 直接高速刷向远程 SGLang GPU 池！
+  \end{itemize}
+\end{enumerate}
+
+\subsection{三、slime 里面的 Loss 到底是怎么计算的？}
+
+拿到来自 Data Buffer 的 packed batch 后，Megatron 训练引擎先做一轮全局前向（带必要时的参考模型 $\pi_{\text{ref}}$ 对数概率重算，以及旧训练侧策略 $\pi_{\text{old\_train}}$ 或直接沿用 \code{rollout\_logp}），然后在一个高度可定制的 \code{loss\_function} 中精确完成以下五步运算：
+
+\begin{enumerate}
+  \item \textbf{Token-Level 严格掩码提取（精确过滤 Prompt 与 Tool Return）}：
+  仅对 \code{loss\_mask == 1} 的所有模型自回归生成位展开损失（如果是多轮 Agentic TITO 对话，中间每一段 \code{<tool\_response>...</tool\_response>} 环境反馈的 \code{loss\_mask} 均为 \code{0}，彻底隔离环境噪声）：
+  \[
+  \ell_t = -\min\!\Big( r_t \hat{A}_t,\; \clip(r_t, 1-\epsilon_{\text{low}}, 1+\epsilon_{\text{high}})\hat{A}_t \Big) + \beta \hat{D}_{\text{KL}}^{(k_3 / \text{unbiased})}(t)
+  \]
+  \item \textbf{Chunked FP32 LogSoftmax 计算对数概率}：绝不将完整的 $(T_{\text{pack}} \times V)$ FP32 Logits 一次性摊开在显存上，而是分段投影（支持多维度 TP 词表切分下分布式 \code{VocabParallelCrossEntropy} 并行计算 $\log \pi_\theta(y_t \mid s_t)$），在节省数十 GB 显存的同时保持最高 FP32 损失计算精度；
+  \item \textbf{训推不一致联合修正与多种算法一键切换}：结合 \code{Sample} 中随车传来的推理真值概率 \textbf{\code{rollout\_logprobs}（$\pi_{\text{infer}}$）} 与当前/旧训练引擎算出的 $\pi_{\text{train}}$，直接在损失算子内部无缝挂载 \textbf{TIS（Truncated IS）/ MIS / IcePop / KPop 掩码}，并支持一行配置切换 \textbf{GRPO / DAPO / GSPO（序列几何平均）/ CISPO / Reinforce++} 等各流派目标；
+  \item \textbf{CP（Context Parallel）与 DP 跨卡无偏归一化}：由于单个 Sequence Pack 可能被 CP 横切、又跨了多个 DP Micro-Batch，最后归约时先在单条序列内部或全局 Batch 内按 \code{sum(loss * loss\_mask)} 累加，再除以经过跨 DP/CP 全局同步统计出的精确有效 Token 总数（\code{global\_valid\_tokens}）或序列数（GRPO Sequence Mean vs DAPO Token Mean 可配），\textbf{彻底规避前章 I7/A9 警示的长度不均偏差与多 Reduce 坑}。
+\end{enumerate}
+
+\begin{agentic}
+\code{slime} 的架构设计天然针对 \textbf{Multi-Turn Agentic RL} 踩平了两大最深坑：
+\begin{enumerate}
+  \item \textbf{TITO（Token-In Token-Out）彻底根治对话模板漂移}：传统用字符串反复 \code{decode()} 再 \code{apply\_chat\_template()} 拼接的多轮 Agent，极易因为 BPE 合并空格或特殊终止符在重编码时变成不同 Token ID，使训推两端的 Token 序列压根对不上！\code{slime} 允许 \code{custom\_generate\_fn} 全程维护真实采样的整数 Token ID 流直通 SGLang 与 Megatron；
+  \item \textbf{\code{sgl-router} 前缀粘性路由 + RadixAttention} 让几十轮沙盒反馈回流推理节点时天然命中既有 KV 前缀缓存，使原本重算开销呈 $O(T^2)$ 暴增的 Agent 推理加速数倍以上。
+\end{enumerate}
+\end{agentic}
+
+\begin{tryit}[：典型 \code{slime} 分离式 MoE Agentic RL 核心启动参数示意]
+\begin{lstlisting}[language=bash]
+# slime 将 Megatron Trainer 与 SGLang Rollout 分池解耦的典型配置片段:
+python train_async.py \
+  --actor-num-nodes 2 --actor-num-gpus-per-node 8 \
+  --rollout-num-gpus 32 \                             # 独立 SGLang 推理池水平扩容
+  --colocate false \                                  # 开启分离异步架构
+  --tensor-model-parallel-size 4 --expert-model-parallel-size 8 \
+  --pipeline-model-parallel-size 2 --context-parallel-size 2 \
+  --advantage-estimator grpo \
+  --use-tis --tis-clip 2.0 \                          # 挂载 rollout_logprobs 训推纠偏
+  --over-sampling-batch-size 64 --rollout-batch-size 32 \ # APRIL 过采样主动中止长尾
+  --custom-generate-function-path agent_tito_loop.generate_with_sandbox
+\end{lstlisting}
+\end{tryit}
+
+\begin{summary}
+\begin{itemize}
+  \item I13：\textbf{AReaL} 认为 RL 最大瓶颈在\textbf{同步阻塞栅栏与极端时间长尾}，于是选择“100\% 流式异步 + Interruptible Partial Rollout + Decoupled PPO”从系统调度和算法双重彻底打破同步障碍；\textbf{slime} 认为瓶颈在\textbf{推理引擎前沿吞吐、长前缀复用、APRIL 近同策略保鲜以及 Megatron MoE 权重高速协同}，于是构建“SGLang + \code{sgl-router} + Data Buffer + Megatron CUDA IPC”的垂直工业闭环。
+  \item I15：\code{slime} 数据经 \code{Rollout Manager -> sgl-router/SGLang (TITO + APRIL) -> Verifier -> Data Buffer -> Karmarkar-Karp 均衡打包 -> Megatron 5D Actor -> 分桶 CUDA IPC/NCCL 权重回推} 闭环流动；Loss 层采用精确 Token 掩码 $m_t$、Chunked FP32 Vocab Parallel LogSoftmax，原生集成 \code{rollout\_logprobs} 纠偏（TIS/IcePop）与全局无偏归一化。
+\end{itemize}
+\end{summary}
+
+\section*{思考题与追问}
+\addcontentsline{toc}{section}{思考题与追问}
+\begin{enumerate}
+  \item \textbf{【I13 原题】} AReaL 和 slime 对 RL Rollout Bottleneck 的理解有什么根本不同？这些不同理解各自如何直接塑形了它们的系统与算法架构？
+  \item \textbf{【I15 原题】} 在 slime 框架里，训练数据是怎么完整流转的？它是如何与 Megatron-LM 深度结合的？最终策略 Loss 又是怎么精确算出来的？
+  \item \textbf{【追问延伸】} 为什么在多轮 Agentic RL 中，\code{slime} 和 \code{AReaL} 等前沿系统越来越强调必须支持 \textbf{TITO（Token-In Token-Out）}，而不是沿用简单易写的“字符串对话历史 + \code{tokenizer.apply\_chat\_template}”？
+\end{enumerate}
+
+\section*{参考答案、Agentic 对比与追问延伸}
+\addcontentsline{toc}{section}{参考答案、Agentic 对比与追问延伸}
+\begin{enumerate}
+  \item \textbf{I13 解答}：\\
+  - \textbf{AReaL 视角}：把 RL 视为被“同步批处理栅栏”与“长尾木桶效应”锁死的异步流式生产者—消费者问题。为了彻底消滅任何一方停顿空转，它不仅打造了全异步无等待架构和可中断 Partial Rollout，还进一步用 \textbf{Decoupled PPO} 从数学公式层面允许训练端安全吃下陈旧度较高的离线滞后轨迹。\\
+  - \textbf{slime 视角}：聚焦如何围绕 \textbf{SGLang} 与 \textbf{Megatron-LM} 榨出最高工业极限吞吐与千亿 MoE 稳定性——以 \code{sgl-router} Radix 复用解决前缀冗余，以 \textbf{APRIL} 过采样截断解决长尾同时维持近 On-Policy 鲜度（减小极端 Staleness），以\textbf{扁平化 Tensor Bucket CUDA IPC} 扫清跨 5D 并行权重热更新瓶颈，并与 Megatron DeepEP/FP8/R3 严密对齐。
+
+  \item \textbf{I15 解答}：\\
+  - \textbf{数据流}：Prompt 经 \code{Rollout Manager} 调 SGLang（通过 \code{sgl-router}、支持 APRIL 中止及自定义 TITO 生成）采出轨迹和真实 \code{rollout\_logprobs} $\to$ Verifier 打分并打上 $0/1$ \code{loss\_mask} 写入中央 \code{Data Buffer} $\to$ 过滤并算好优势 $\hat{A}_i$ 后经 Karmarkar-Karp 均衡打包发入 Megatron Actor $\to$ 反向更新权重并打成连续大张量桶经 CUDA IPC/NCCL 秒级推回 SGLang。\\
+  - \textbf{Megatron 结合}：原生接入 TP/PP/CP/EP/DP 5D 并行与 Sequence Packing，直接打通 DeepEP 与 MoE 路由回放，并克服多维切片向推理异构拓扑转换的高效 Bucketing 同步瓶颈。\\
+  - \textbf{Loss 计算}：在有效生成位掩码 $m_t=1$ 下通过分块 FP32 \code{VocabParallelCrossEntropy} 算精准 $\log\pi_\theta$，联合缓冲的 \code{rollout\_logprobs} 计算 TIS/IcePop 修正项与 GRPO/GSPO/DAPO 损失，严格按全局跨 DP 有效 token/样本总量归一化。
+
+  \item \textbf{追问：为什么 Agentic RL 必须用 TITO（Token-In Token-Out）？} 因为 BPE 分词器具有上下文合并特性（Non-Canonical Tokenization）！假设模型第 1 轮实际生成的最后一个词元片段是 \code{[tok\_A, tok\_B]} 对应的文本，当外部工具拼接了后缀文本后再整段用 \code{tokenizer.encode(full\_text)} 重新编码时，边界处极可能重新合并成另一个完全不同的 Token \code{[tok\_C]}！一旦 ID 错位，不仅此前推理侧辛辛苦苦算好的 Radix KV Cache 前缀全部因 1 个 Token 错位瞬间失效重算，更灾难的是：\textbf{训练时拿到的旧 \code{rollout\_logprobs} 长度、索引和对应词表项跟新序列完全对不上号}，直接制造严重分布失真与梯度崩溃。TITO 全程保存原始生成 Token ID 数组并仅对新增外部 Tool 观测段单独编码后直接拼接整数 ID，完美彻底杜绝上述边界撕裂。
+\end{enumerate}
+
+\section*{延伸阅读}
+\addcontentsline{toc}{section}{延伸阅读}
+\begin{itemize}
+  \item THUDM / Zhipu. \emph{slime: An LLM Post-Training Framework for RL Scaling (SGLang + Megatron-LM)}. GitHub Documentation, 2025--2026.
+  \item Fu, W., et al. \emph{AReaL: A Large-Scale Asynchronous Reinforcement Learning System for Language Reasoning}. arXiv:2505.24298, 2025.
+\end{itemize}

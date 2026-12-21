@@ -1,0 +1,189 @@
+# 分布式推理、KV Cache 调度与推理引擎剖析
+
+{% hint style="info" %}
+**本课目标**
+
+  - 掌握大规模分布式推理的两大系统支柱：PD 分离下的 KV Cache 传输优化与多卡（TP / DP+EP / DeepEP）通信掩盖；
+
+  - 剖析 Continuous Batching 机制引入 RL 训练时遭遇的长尾、权重同步撕裂与前缀碎片难题，系统对比 vLLM 与 SGLang；
+
+  - 精确区分“Rollout 推理引擎利用率”与“Actor 训练前向/反向阶段 KV Cache 利用率”的物理监测指标与真实数值陷阱。
+
+{% endhint %}
+
+在典型的同步或半异步 LLM RL 训练循环中，<strong>70%$$\sim$$90% 的端到端墙钟时间（Wall-Clock Time）都消耗在 Rollout 推理采样阶段</strong>。理解现代分布式推理引擎内部数据怎么传、显存怎么管、Batch 怎么调，直接决定了相同 GPU 集群每日能吐出的轨迹样本通量（Samples/GPU/Day）。
+
+## 核心问题 I2：分布式推理中的 KV Cache 传输与多卡通信优化
+
+大模型推理具有显著的两阶段物理性格分裂：<strong>Prefill（首字预填充）阶段</strong>并行处理整段提示词，属于<strong>计算受限（Compute-Bound）</strong>；<strong>Decode（自回归逐字解码）阶段</strong>每步只吐出单个 token 并反复拉取全部权重与历史 KV Cache，属于<strong>显存带宽与网络通信受限（Memory-Bandwidth & Communication-Bound）</strong>。当这一架构延伸至多机多卡分布式部署与长思维链场景时，通信优化聚焦于以下两条主线。
+
+### 线一：KV Cache 传输优化（从 PD 分离到零拷贝直传）
+
+传统 Prefill 与 Decode 混跑在同一张卡上会产生严重的<strong>首字阻塞尾延迟（Decode Stall）</strong>：一个 $$32\text{k}$$ 提示词的 Prefill 会霸占整卡 Tensor Core 数百毫秒，打断同一集群里所有正在解码的生成请求。因此现代大模型服务（Mooncake、DistServe、vLLM Nixl、SGLang PD Disaggregation）普遍采用 <strong>PD 分离（Prefill–Decode Disaggregation）</strong>（图 9.1）：由专门的 P 节点算完首字后，把生成好的 KV Cache 通过高速网络推送至 D 节点接力解码。
+
+![](assets/s4-02-serving-kv-comm-1.svg)
+
+*图 9.1　PD 分离与分层流水线化的 KV Cache 分布式传输架构*
+
+围绕这笔海量的跨机 KV Cache 搬运开销，核心优化手段包括五项：
+
+1.  <strong>物理直通：GPUDirect RDMA / NVLink P2P（NIXL / Mooncake）</strong>：绕开传统 TCP/IP 与 CPU 内存多次拷贝，利用 NIC 直接从 P 节点显存跨 RoCEv2/InfiniBand 网卡直写 D 节点显存空间，使传输带宽逼近网卡线速（如 $$400\text{ Gbps}$$ 级别）；
+
+2.  <strong>逐层流水线异步重叠（Layer-wise Pipelined KV Transfer）</strong>：不等整套 80 层 Prefill 全部算完再打包发送，而是<strong>算完第 $$l$$ 层的 KV Cache 立刻触发异步非阻塞 RDMA 传输，同时 GPU 无停顿继续推进第 $$l+1$$ 层前向计算</strong>，让网络发送延迟彻底隐匿于后续计算之后；
+
+3.  <strong>从模型架构与精度上极限压缩 KV 体积</strong>：用 GQA/MQA 或 <strong>DeepSeek MLA（Multi-Head Latent Attention）</strong> 将每个 token 的 KV 缓存降至传统 MHA 的 $$5\%\sim 7\%$$，再配合 <strong>FP8 KV Cache 量化</strong>，直接让 KV 传输总量与 HBM 占用同步缩水 $$10\times\sim 30\times$$；
+
+4.  <strong>页粒度按需增量传输与前缀缓存去重（Prefix-Aware Transfer）</strong>：对于 GRPO 组内 $$G$$ 条共享同一 Prompt 的请求或 Agentic 多轮对话中已经缓存在 D 节点 Radix 树中的公共前缀，<strong>仅传输新增量部分（Delta Blocks）</strong>，避免重复搬运；
+
+5.  <strong>多级存储缓存池（HiCache / Mooncake Store）</strong>：配合 RDMA 共享分布式内存池与 NVMe Tiering，把待重用的历史长前缀稳妥滞留在高速分布式池中而非重复 Prefill 重算。
+
+### 线二：多卡协同通信优化（Attention DP + MoE DeepEP + 计算通信重叠）
+
+除了跨节点的 KV 搬运，单个分布式推理实例内部的多卡通信优化决定单次 Decode Forward 的延迟下限：
+
+  - <strong>从纯 TP 到 Attention DP + FFN/MoE EP 解耦</strong>：传统张量并行（TP）在每层都执行两次全阻塞 `AllReduce`，且在常规 TP 超过 8 卡（跨机 NVLink 边界）时通信暴涨、Attention 还会因头数不足重复拷贝 KV。现代大模型推理普遍切换为 <strong>Attention 走数据并行（DP）</strong>（每张卡独自拿着一部分请求的完整 KV、绝不重复切分复制），到了 <strong>MoE 层再通过宽专家并行（Wide EP，如 EP32/EP64）做局部跨卡路由</strong>！
+
+  - <strong>TP 计算通信分解与重叠</strong>：对于仍保留在单机 8 卡内的 TP 组，使用 `ReduceScatter` 紧接融合 `RMSNorm`，随后用 `AllGather` 与异步 P2P 内存核（如 SymmMem / NVSHMEM）将通信延迟切片隐藏在相邻矩阵乘中；
+
+  - <strong>DeepEP 融合 Dispatch/Combine 与双微批乒乓重叠（Dual-Batch Ping-Pong Overlap）</strong>：针对 MoE EP 最头疼的跨机 All-to-All 通信，DeepSeek <strong>DeepEP</strong> 利用 NVLink 与 RDMA IBGDA 硬件指令直接从 GPU Kernel 发起无 CPU 干预异步传输；更进一步将当前 Batch 拆成 Micro-batch A 与 B 交替推进——当 Micro-batch A 正在网卡上进行跨机 `Dispatch/Combine` 等待时，Tensor Core 同步在执行 Micro-batch B 的本地 Attention 与专家矩阵算力，从而把看似沉重的分布式 All-to-All 通信彻底藏进高密计算周期内。
+
+{% hint style="info" %}
+**Agentic RL 场景差异**
+
+Agentic RL 的 Multi-Turn Rollout 极其适合结合 <strong>Mooncake / SGLang HiCache + 粘性路由（Sticky Prefix Routing）</strong>：同一个 Agent 会话的第 1 轮工具调用往往只需几十毫秒前向，随后进入长达 $$2\sim 10$$ 秒的沙盒等待；通过 `sgl-router` 缓存感知一致性哈希，在第 $$k+1$$ 轮工具结果返回时，路由器优先把请求重新导回持有该会话 Radix KV 树（或近邻主机内存缓存）的同一推理实例上，可将 $$90\%+$$ 的历史多轮重算消耗降为零！
+
+{% endhint %}
+
+## 核心问题 I5：Continuous Batching 冲击与 vLLM vs SGLang 剖析
+
+### Continuous Batching 引入 RL 训练会引发哪四大问题？
+
+在传统固定离线推理服务中，<strong>Continuous Batching（Iteration-Level Scheduling）</strong> 是压榨吞吐的绝对主力——每解码完 1 步就动态踢出已完成请求、立即插入新到达请求。然而当把它原封不动塞进需要严谨数学收敛性的 <strong>RL Rollout</strong> 循环里时，却会撞上四个棘手难题：
+
+1.  <strong>Batch Invariance 破坏与 MoE 训推分布偏移（最隐蔽的算法毒药）</strong>：随着每一轮迭代里不同请求不断加入和退出，每步前向传播的真实批大小 $$B_{\text{step}}$$ 在剧烈跳跃（例如这一步 $$B=43$$，下两步变成 $$B=19$$）。在 CUDA GEMM/Attention Split-K 并行归约树下，<strong>改变 Batch Size 会改写浮点累加顺序，引发 logits 毫秒级微小漂移</strong>；遇上 MoE 模型直接造成路由翻转，令 $$\pi_{\text{infer}} \neq \pi_{\text{train}}$$ 剧烈震荡（第 11 章专门拆解该物理根源！）；
+
+2.  <strong>长尾 OOM 抢占与重算雪崩</strong>：GRPO 常需为每个 Prompt 同时生成 $$G=8\sim 64$$ 条最长可达 $$32\text{k}$$ 的思维链。在 Continuous Batching 激进接纳新请求的驱动下，KV 显存池常常被初期短请求迅速填满；随着几条长思考分支步步拉长，池子瞬间枯竭并触发频繁的 <strong>Preemption（抢占踢出与全部 Recompute）</strong>，严重拖垮有效吞吐；
+
+3.  <strong>权重同步（Weight Sync）时的排空气泡与策略撕裂</strong>：同步或半异步框架每隔一段必须把最新参数 $$\theta_{k+1}$$ 推给推理引擎。在 Continuous Batching 下不能一边让旧请求跑在 $$\theta_k$$ 上一边直接用 $$\theta_{k+1}$$ 覆写权重——否则同一条回答前半段是 $$\theta_k$$ 生成、后半段变成 $$\theta_{k+1}$$ 且 KV 状态彻底冲突！必须先停收新请求、等当前所有在途长请求全部 Drain（排空长尾气泡），或干脆用 Abort + Partial Rollout 强行中止；
+
+4.  <strong>Agentic 工具异步等待带来的槽位空占与碎片化</strong>：多轮沙盒或远程网页浏览请求在等待外部工具返回期间（$$1\sim 30$$ 秒），如果继续把几十万 token 的上下文 KV 页钉死在显存调度队列里，显存迅速锁死；而直接抢占丢弃又导致恢复时昂贵的重新 Prefill。
+
+### vLLM 与 SGLang 的底层机理及 RL 生态差异
+
+![](assets/s4-02-serving-kv-comm-2.svg)
+
+*图 9.2　vLLM PagedAttention 块表复用与 SGLang RadixAttention 前缀树在 GRPO/Agentic RL 中的对比*
+
+表 9.1 从内核设计到 RL 训练工程接口全面对比当前两大主流推理引擎：
+
+**表 9.1　vLLM 与 SGLang 核心技术差异及 RL 训练支持维度全景对比**
+
+| 核心维度 | vLLM（V1 架构） | SGLang |
+| :--- | :--- | :--- |
+| KV Cache 组织核心 | <strong>PagedAttention</strong>（固定 Block Size 页表索引）+ Block-Hash 级前缀缓存（APC） | <strong>RadixAttention</strong>（基数树 Radix Tree 原生组织多分支动态前缀与 LRU 淘汰） |
+| GRPO 与 Agentic 复用率 | 组内同 Prompt 共享高效；但在树形搜索、分支多轮 Tool-use 频繁变更长度时哈希块碎片略高 | <strong>极强契合</strong>：GRPO $$G$$ 路公共分支、多轮 TITO 对话历史与树搜天然映射到 Radix 树，复用接近零额外开销 |
+| 调度器与 CPU 开销 | V1 重构为多进程 `EngineCore` 分离与重叠调度，大幅降低早期 Python 调度瓶颈 | 原生 <strong>Zero-Overhead Batch Scheduler（前瞻批调度）</strong>，在极高并发小请求下 CPU 开销极低 |
+| RL 权重同步与状态接口 | 提供成熟 `sleep(level=1/2)` / `wake_up` 共卡显存交换、`collective_rpc` 与 Torch 分布式广播 | 提供 `/update_weights_from_tensor`（<strong>CUDA IPC 零拷贝瞬间更新</strong>）、`/pause_generation`、`/abort_request` 原生部分回滚及 `sgl-router` 路由 |
+| MoE / 确定性 / 生态成熟度 | 社区生态最庞大、兼容性最好（VeRL/TRL/OpenRLHF 首选默认底座之一），FP8/V1 支持完善 | <strong>DeepSeek 系列 / Wide-EP / DeepEP / TBO（双微批重叠）/ 确定性模式</strong> 与 `slime` / `AReaL` 深度共生 |
+
+## 核心问题 I6：如何观测推理与训练期的真实利用率与 KV 利用率？
+
+工程师在看板前最常犯的错误，就是盯着 `nvidia-smi` 上跳动的 <strong>`GPU-Util: 100%` 便误以为系统算力吃满了</strong>。事实上，`nvidia-smi` 的 `GPU-Util` 仅仅表示<strong>过去采样窗口内是否存在至少一个 CUDA Kernel 正在运行</strong>——就算只有一个极度低效的 1-thread Kernel 在搬内存，它也会显示 `100%`！正确诊断 RL 集群利用率必须将 <strong>Rollout 推理期</strong>与 <strong>Training 训练期</strong>彻底拆开。
+
+### 第一部分：vLLM / SGLang Rollout 推理期的利用率怎么看？
+
+重点观察三层黄金指标（可通过 Prometheus `/metrics` 端点直接抓取）：
+
+1.  <strong>KV Cache 显存利用率（内存水库水位）</strong>：
+
+      - <strong>vLLM</strong>：查看 `vllm:gpu_cache_usage_perc`（已分配 KV Block 占比）、`vllm:num_requests_running` / `waiting` 以及 `vllm:num_preemptions_total`（被挤出重算的惨烈抢占次数！）；
+
+      - <strong>SGLang</strong>：查看 `token_usage`（KV 槽位占用率）、`cache_hit_rate`（Radix 前缀树命中率——GRPO $$G=16$$ 或 Agentic 场景应稳定在 $$>40\%\sim 85\%$$！）与 `queue_reqs`。
+
+2.  <strong>吞吐与算力瓶颈分界指标（MFU vs HBM 带宽利用率）</strong>：
+
+      - <strong>Prefill 期看 MFU（Model FLOPs Utilization）</strong>：计算受限阶段，借助 `nsys` / `ncu` 观察 Tensor Core 活跃率与实际达成 $$\text{TFLOPS}$$；
+
+      - <strong>Decode 期看 HBM Bandwidth Utilization 与有效批并发</strong>：逐字解码几乎全是带宽搬运（算术强度 $$\text{Arithmetic Intensity} \approx B$$）。若 KV 利用率仅为 $$15\%\sim 30\%$$ 但请求早已排队或空等，说明瓶颈压根不在 GPU 算力，而在 <strong>Host 调度阻塞、小 Batch 瓶颈或 Agentic 沙盒 I/O 拖累</strong>；反之若 KV 利用率长期钉死在 $$98\%\sim 99\%$$ 且伴有 `num_preemptions_total` 攀升，说明 KV 池见底发生剧烈重算颠簸，必须立刻调降单实例并发或开启 PD 分离/CPU Swap；
+
+      - <strong>RL 专用有效指标</strong>：<strong>Effective Rollout Tokens/s</strong>（排除掉被抢占重算与截断废包后的真实进入 Trainer 的有效吞吐）与<strong>长尾闲置率（Idle Bubble Ratio）</strong>。
+
+### 第二部分：KV Cache 在“RL 训练阶段”里的利用率怎么看？
+
+这是一道非常经典的深度面试陷阱题！请先记住一句斩钉截铁的结论：<strong>在标准的 RL 训练前向与反向传播阶段（包括 Actor 计算 $$\log\pi_\theta$$、Reference 计算 $$\log\pi_{\text{ref}}$$），推理意义上的 KV Cache 利用率严格等于 $$\mathbf{0\%}$$！</strong>
+
+原因极简而深刻：
+
+  - 推理之所以需要自回归缓存 $$K, V$$，是因为当时未来 token 尚未生成，为了避免第 $$t$$ 步重复算前面 $$t-1$$ 个 token；
+
+  - 到了 <strong>Actor 训练 / Ref 重算对数概率阶段</strong>，整条完整序列 $$x \oplus y$$（例如总长 $$16\text{k}$$）早已生成完毕并完整握在手里！训练框架（Megatron / FSDP）只需把 `use_cache=False` 设好，将数百条序列通过 <strong>Sequence Packing（Packed Varlen FlashAttention）</strong> 无填充紧凑拼成长向量，<strong>一次性并行前向传播完成全序列因果注意力计算并产出所有 $$T$$ 个位置的 Logits</strong>——这不仅不需要生成和维护任何动态 KV Cache 池，而且在 GPU 算术强度上属于<strong>高效率的 Compute-Bound 类 Prefill 模式</strong>！
+
+既然训练时没有传统意义上的 KV Cache 池，那我们在“RL 训练期”应该盯着什么替代性指标与隐蔽陷阱？
+
+1.  <strong>显存侧真正的大户：Activation Memory 与 Sequence Packing 填充效率</strong>：训练期显存主要耗在反向所需的各层激活值（或 Activation Checkpointing 重算开销）以及高维输出头 $$(B\cdot T)\times V$$ Logits 内存。此处应观察 <strong>Packing 填充效率（Non-padding Token Ratio）</strong>（应接近 $$95\%\sim 100\%$$）与 <strong>Training MFU</strong>；
+
+2.  <strong>唯一的“训练期 KV 影子”——Context Parallelism 通信缓冲区</strong>：当序列长至 $$128\text{k}$$ 需要跨多卡拆序列做长上下文并行（CP / Ring-Attention）时，每张卡在前向和反向重算局部注意力期间会临时开辟一部分用于跨卡环形交换或 Gather 其他 Rank 上 $$K, V$$ 切片的临时通信缓冲区——它的优化指标是 <strong>CP 计算与通信重叠度</strong>；
+
+3.  <strong>共卡（Colocated）模式下的 KV Cache 残余泄露审计（必查坑）</strong>：如果在同一张卡上共卡跑 SGLang/vLLM 与 Megatron/FSDP，切入训练期之前务必通过 API 检查推理引擎的 KV Cache 池是否真的已经通过 `release_memory_occupation` / `sleep(level=2)` 归零释放！如果因为某些悬挂的异步 Agent 请求未能注销而残留了 $$30\%$$ 锁死的推理 KV 显存，Actor 训练前向就会无端瞬间 OOM。
+
+{% hint style="success" %}
+**动手试试：抓取 SGLang/vLLM 核心运行时利用率指标与训练期内存核查**
+
+```bash
+# 1. 实时检查 vLLM Prometheus 关键指标 (KV 使用率, 抢占次数, 队列等待)
+curl -s http://localhost:8000/metrics | grep -E "gpu_cache_usage_perc|num_preemptions|num_requests_(running|waiting)|prefix_cache_hits"
+
+# 2. 实时检查 SGLang Prometheus 关键指标 (token_usage, cache_hit_rate, 调度延迟)
+curl -s http://localhost:30000/metrics | grep -E "sglang:(token_usage|cache_hit_rate|num_running_reqs|num_queue_reqs|gen_throughput)"
+```
+
+{% endhint %}
+
+{% hint style="info" %}
+**本章小结**
+
+  - I2：分布式推理利用 <strong>PD 分离 + GPUDirect RDMA/NIXL + 逐层流水异步送信 + MLA/FP8 压缩 + Radix/APC 增量复用</strong> 攻克 KV 传输；在计算侧则通过 <strong>Attention DP + Wide-EP（DeepEP 双微批乒乓重叠）</strong> 压低多卡通信延迟。
+
+  - I5：Continuous Batching 接入 RL 时需警惕<strong>变长 Batch 毁坏批不变性（诱发 MoE 偏差）</strong>、<strong>长序列抢占重算雪崩</strong>、<strong>参数同步排空气泡</strong>与 <strong>Agent 等待锁池</strong>；对比下，SGLang 以 RadixAttention 树复用、CUDA IPC 极速权重热更新、原生 `/abort_request` 与 DeepEP 支持在重度 MoE/Agentic RL 中优势明显，而 vLLM 则胜在庞大生态与广泛框架兼容性。
+
+  - I6：Rollout 阶段重点跟踪 KV 占比（`gpu_cache_usage_perc`/`token_usage`）、前缀命中率、抢占数及解码带宽/有效吞吐，而非虚高的 `GPU-Util`；而在 RL Training 前向/反向阶段<strong>不使用 KV Cache（利用率为 0%）</strong>，应转为监控 Sequence Packing 有效率、Training MFU 以及共卡切换时的 KV 内存池是否干净释放。
+
+{% endhint %}
+
+## 思考题与追问
+
+1.  <strong>【I2 原题】</strong> 分布式推理中的 KV cache 传输优化有哪些核心手段？多卡计算中的通信优化又有哪些策略？
+
+2.  <strong>【I5 原题】</strong> Continuous batching 在 RL 训练时会带来什么问题？vLLM 和 SGLang 在系统原理和 RL 支持上有哪些关键区别？
+
+3.  <strong>【I6 原题】</strong> vLLM / SGLang 推理引擎怎么看利用率？KV cache 在 RL 训练（Actor 前向/反向）里的利用率又是怎么看的？
+
+4.  <strong>【追问延伸】</strong> 既然 SGLang 的 RadixAttention 前缀树非常适合 GRPO 和多轮对话，如果在一个超大规模异步集群里不断把旧请求从队列踢掉、又持续刷入上万条新 Prompt，Radix 树会不会占满显存导致新请求放不下？引擎内部如何平衡“前缀缓存保留”与“当前活跃解码槽位”？
+
+## 参考答案、Agentic 对比与追问延伸
+
+1.  <strong>I2 解答</strong>：KV cache 传输优化包括：（1）<strong>PD 分离解耦（NIXL/Mooncake）</strong>，消除长提示 Prefill 对并发 Decode 的阻断；（2）<strong>GPUDirect RDMA/NVLink P2P</strong> 零拷贝高速直推；（3）<strong>逐层异步流水重叠</strong>（算第 $$l+1$$ 层同时传第 $$l$$ 层 KV）；（4）<strong>MLA/GQA 结构缩减与 FP8 量化压缩</strong> KV 体量；（5）<strong>前缀感知增量传块</strong>与 CPU/NVMe HiCache 缓存池。多卡通信优化包括：拆解传统跨机纯 TP，改为 <strong>Attention DP + Wide-EP</strong>、<strong>DeepEP IBGDA 零 CPU 参与异步传输</strong>，以及利用 <strong>Dual-Batch Ping-Pong 微批乒乓</strong> 把网络 All-to-All 掩盖于计算之后。\\
+
+      <strong>Agentic 差异</strong>：多轮沙盒延迟下需要结合粘性路由（Prefix-Aware Routing）将同一会话后续轮次送回保留其 Radix/HiCache 历史的同一实例群，最大化避免跨节点大 KV 重传与重算。
+
+2.  <strong>I5 解答</strong>：Continuous batching 在 RL 中会产生四类冲突：（1）动态并发改变步长 Batch Size，破坏算子归约树一致性、触发 MoE 路由分叉；（2）大量长思维链导致 KV 枯竭和 Preemption 重算雪崩；（3）体重更新时新旧请求混杂破坏策略同源性、不得不等待排空长尾；（4）Agentic 外部挂起空耗显存块。\\
+
+      vLLM（Block-Table PagedAttention + APC 块哈希、重社区生态、V1 EngineCore、`sleep/wake`）vs SGLang（RadixAttention 前缀树、前瞻低调度延迟、CUDA IPC 极速热同步、`/abort_request` 原生支持、DeepEP 与确定性/TBO 前沿集成深度）定位各有侧重。\\
+
+      <strong>Agentic 差异</strong>：多分支环境探索、同一任务上十余次 Tool-call 树形回溯几乎只有通过 RadixAttention 前缀树（或显式多级树缓存）才能避免指数级重算，这也是当前大型 Agentic RL 框架（如 `slime`）普遍首选 SGLang 的核心原因。
+
+3.  <strong>I6 解答</strong>：Rollout 阶段通过引擎暴露的 Prometheus 指标结合 Profiling 观测：`gpu_cache_usage_perc` / `token_usage`（KV 占用与饱和抢占数）、`cache_hit_rate`（前缀共享命中）、队列排队长度及真实有效 token 吞吐，并用 Nsight区分 Prefill（Tensor Core MFU）与 Decode（HBM 带宽利用率），勿轻信 `nvidia-smi` 假满载。\\
+
+      <strong>关键辨析</strong>：在 <strong>RL 训练（Actor Forward/Backward）阶段本身不使用推理侧 KV Cache（其利用率为 0%）</strong>，因为整条轨迹已完整就绪，直接设置 `use_cache=False` 走 Packed FlashAttention 一次性计算；此时应改查<strong>序列打包填充有效率、Training MFU、激活/Context-Parallel 通信缓冲区</strong>，并在共卡模式下严格核实切入训练前 Rollout 引擎的 KV 池已 100% 释放清零。
+
+4.  <strong>追问：Radix 树如何避免占满活跃解码槽位？</strong> 现代 SGLang 调度器内部对已分配显存页严格区分 <strong>“正在被 Active Running 请求锁定的不可驱逐页（Locked Pages）”</strong> 与 <strong>“仅作为历史前缀缓存保留的叶子可驱逐节点（Evictable Tree Nodes）”</strong>。一旦当前步运行请求申请新槽位但空闲池不足时，引擎以 <strong>LRU（最近最少使用）叶子优先驱逐策略</strong> 即刻从树梢自动回收零引用前缀页让位给在途生成；当在途长请求仍超越全局显存预算并触发退避时，才会进入 Preemption/Pause（或在 HiCache 开启时把完整冷分支异步迁出至主机 DRAM）。
+
+## 延伸阅读
+
+  - Kwon, W., et al. <em>Efficient Memory Management for Large Language Model Serving with PagedAttention (vLLM)</em>. SOSP, 2023.
+
+  - Zheng, L., et al. <em>SGLang: Efficient Execution of Structured Language Model Programs (RadixAttention)</em>. NeurIPS, 2024.
+
+  - Qin, R., et al. <em>Mooncake: A Kimi's Serving Architecture with KVCache-centric Disaggregated Scheduling</em>. FAST, 2025.
+
+  - DeepSeek-AI. <em>DeepEP: An Efficient Expert-Parallel Communication Library</em>. GitHub Open-Source Release, 2025.

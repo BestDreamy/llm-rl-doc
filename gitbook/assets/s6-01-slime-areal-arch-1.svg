@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="290" viewBox="0 0 820 290">
+<defs><marker id="arr" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#374151"/></marker></defs>
+<title>AReaL vs slime Bottlenecks</title>
+<rect width="820" height="290" fill="#ffffff" rx="6"/>
+<text x="205" y="28" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="13.5" font-weight="700" fill="#2563eb">AReaL：聚焦“同步栅栏与时间维长尾”</text>
+<rect x="25" y="48" width="360" height="82" rx="8" fill="#eef4ff" stroke="#2563eb" stroke-width="1.6"/>
+<text x="39" y="74.0" text-anchor="start" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="12" font-weight="700" fill="#1f2937">诊断根源：</text>
+<text x="39" y="92.0" text-anchor="start" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="12" font-weight="400" fill="#1f2937">全球 Sync Barrier 强迫 95% 卡等待 5% 长尾；</text>
+<text x="39" y="110.0" text-anchor="start" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="12" font-weight="400" fill="#1f2937">共卡切换令两端算力轮番熄火闲置。</text>
+<rect x="25" y="166" width="360" height="96" rx="8" fill="#eef4ff" stroke="#2563eb" stroke-width="1.6"/>
+<text x="39" y="190.0" text-anchor="start" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="12" font-weight="700" fill="#1f2937">核心破局（算法-系统共设计）：</text>
+<text x="39" y="208.0" text-anchor="start" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="12" font-weight="400" fill="#1f2937">1. 全异步零阻塞生产者-消费者双池</text>
+<text x="39" y="226.0" text-anchor="start" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="12" font-weight="400" fill="#1f2937">2. Interruptible Partial Rollout 接力</text>
+<text x="39" y="244.0" text-anchor="start" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="12" font-weight="400" fill="#1f2937">3. Decoupled PPO 稳定吃进高陈旧样本</text>
+<line x1="205" y1="130" x2="205" y2="166" stroke="#374151" stroke-width="1.8" marker-end="url(#arr)"/>
+<text x="615" y="28" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="13.5" font-weight="700" fill="#16a34a">slime：聚焦“引擎前缀复用、MoE 与工业闭环”</text>
+<rect x="435" y="48" width="360" height="82" rx="8" fill="#ecfdf5" stroke="#16a34a" stroke-width="1.6"/>
+<text x="449" y="74.0" text-anchor="start" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="12" font-weight="700" fill="#1f2937">诊断根源：</text>
+<text x="449" y="92.0" text-anchor="start" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="12" font-weight="400" fill="#1f2937">多轮 Agent/树搜前缀重复预填充冗余；</text>
+<text x="449" y="110.0" text-anchor="start" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="12" font-weight="400" fill="#1f2937">千亿 Megatron MoE 权重向 SGLang 回传慢。</text>
+<rect x="435" y="166" width="360" height="96" rx="8" fill="#ecfdf5" stroke="#16a34a" stroke-width="1.6"/>
+<text x="449" y="190.0" text-anchor="start" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="12" font-weight="700" fill="#1f2937">核心破局（底层引擎极致垂直耦合）：</text>
+<text x="449" y="208.0" text-anchor="start" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="12" font-weight="400" fill="#1f2937">1. sgl-router Radix 粘性复用 + DeepEP</text>
+<text x="449" y="226.0" text-anchor="start" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="12" font-weight="400" fill="#1f2937">2. APRIL 主动过采样中止控近 On-Policy</text>
+<text x="449" y="244.0" text-anchor="start" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="12" font-weight="400" fill="#1f2937">3. CUDA IPC 分桶快传 + TITO 多轮原生</text>
+<line x1="615" y1="130" x2="615" y2="166" stroke="#374151" stroke-width="1.8" marker-end="url(#arr)"/>
+</svg>

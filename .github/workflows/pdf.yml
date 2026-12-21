@@ -1,27 +1,40 @@
-name: Release PDF
+name: Build & Release PDF
 
 on:
+  push:
+    branches: [main, master]
   workflow_dispatch:
     inputs:
       tag:
-        description: 要发布的 tag（需已推送），例如 v0.1.0
-        required: true
+        description: 可选：要发布 Release 的 tag（需已推送），例如 v0.1.0；留空仅构建 Artifact
+        required: false
+        default: ''
 
 permissions:
   contents: write
 
+concurrency:
+  group: pdf-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
+
 jobs:
-  release:
+  build-pdf:
     runs-on: ubuntu-latest
     container: texlive/texlive:latest
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.tag }}
+          ref: ${{ inputs.tag || github.ref }}
       - run: apt-get update && apt-get install -y --no-install-recommends make fonts-noto-cjk fonts-noto-cjk-extra
       - run: make JOBS=$(nproc)
       - run: cp 讲义.pdf llm-rl-notes.pdf
-      - uses: softprops/action-gh-release@v2
+      - uses: actions/upload-artifact@v4
+        with:
+          name: llm-rl-notes-pdf
+          path: llm-rl-notes.pdf
+          retention-days: 30
+      - if: ${{ github.event_name == 'workflow_dispatch' && inputs.tag != '' }}
+        uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ inputs.tag }}
           files: llm-rl-notes.pdf

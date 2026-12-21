@@ -29,7 +29,7 @@
   % slime side
   \node[font=\small\bfseries, green!55!black] at (6.2, 2.55) {slime：聚焦“引擎级前缀吞吐、MoE 同步与工业解耦”};
   \node[bx=green!8] (s1) at (6.2, 1.45) {\textbf{核心诊断}：\\推理侧前缀重算冗余与长尾抢占；Megatron MoE 大模型权重回传慢、与多轮 Agent 集成僵硬。};
-  \node[bx=green!12] (s2) at (6.2, -0.35) {\textbf{核心药方（引擎原生极致协同）}：\\1. SGLang + `sgl-router` 最大化 Radix 复用与 DeepEP；\\2. \textbf{APRIL 主动过采样中止}控近 On-Policy 鲜度；\\3. \textbf{CUDA IPC 桶化权重传输} + TITO 多轮原生支持！};
+  \node[bx=green!12] (s2) at (6.2, -0.35) {\textbf{核心药方（引擎原生极致协同）}：\\1. SGLang + \code{sgl-router} 最大化 Radix 复用与 DeepEP；\\2. \textbf{APRIL 主动过采样中止}控近 On-Policy 鲜度；\\3. \textbf{CUDA IPC 桶化权重传输} + TITO 多轮原生支持！};
   \draw[->, very thick, green!60!black] (s1.south) -- (s2.north);
 \end{tikzpicture}
 \caption{AReaL 与 slime 对 RL Rollout 瓶颈的诊断视角与架构演进对比}
@@ -69,7 +69,7 @@
   \node[nd=gray!12] (ds) at (0, 2.0) {\textbf{1. Rollout Manager}\\取 Prompt 组 $(x\times G)$\\调度自定义 Generate};
   \node[nd=blue!10] (sgl) at (3.6, 2.0) {\textbf{2. sgl-router + SGLang}\\Radix 复用前缀\\支持 APRIL 中止与 \textbf{TITO}};
   \node[nd=orange!10] (rm) at (7.2, 2.0) {\textbf{3. Verifier / Sandbox}\\沙盒代码执行/数学验证\\产出 $R_i$ 与 \code{loss\_mask}};
-  \node[nd=yellow!12] (buf) at (7.2, 0.0) {\textbf{4. Data Buffer}\\存储标准 `Sample` 对象\\动态过滤 + 优势计算 $\hat{A}_i$};
+  \node[nd=yellow!12] (buf) at (7.2, 0.0) {\textbf{4. Data Buffer}\\存储标准 \code{Sample} 对象\\动态过滤 + 优势计算 $\hat{A}_i$};
   \node[nd=green!12] (meg) at (3.6, 0.0) {\textbf{5. Megatron-LM Actor}\\均衡打包 Sequence Pack\\5D 并行前向/Loss/反向};
   \node[nd=purple!10] (sync) at (0, 0.0) {\textbf{6. Weight Sync}\\连续张量分桶 (Bucketing)\\\textbf{CUDA IPC} / RDMA 回推};
 

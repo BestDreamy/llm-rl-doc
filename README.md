@@ -1,28 +1,18 @@
 # LLM 强化学习与工程实践讲义
 
-从数学基石、策略优化算法演进到 MoE 训推一致性与大规模分布式 Infra（LLM RL & Agentic RL）的开源中文讲义。
-
-[![Docs License: CC BY-SA 4.0](https://img.shields.io/badge/Docs%20License-CC%20BY--SA%204.0-lightgrey.svg)](LICENSE)
-[![Built with XeLaTeX](https://img.shields.io/badge/Built%20with-XeLaTeX-008080.svg)](main.tex)
-[![GitBook Ready](https://img.shields.io/badge/Format-LaTeX%20%2B%20GitBook-blue.svg)](gitbook/SUMMARY.md)
+系统覆盖大语言模型强化学习（LLM RL）与 Agentic RL 算法原理、策略优化演进、MoE 训推一致性、推理边界 Scaling 与大规模分布式 Infra 的中文工程讲义。
 
 ---
 
 ## 项目简介
 
-本讲义在格式、排版体系与工程叙事上对齐开源讲义项目工程模板，面向希望系统构建 **LLM 强化学习（RLVR / RLHF）** 与 **Agentic RL** 算法与系统全栈认知的研发工程师、研究员与面试备考者。
+本讲义面向希望系统构建 **LLM 强化学习（RLVR / RLHF）** 与 **Agentic RL** 算法与系统全栈认知的研发工程师、研究员与面试备考者。
 
-全书共 **7 个阶段、14 章 + 1 篇术语表附录**，并将 **19 道核心算法问题与 16 道核心 Infra 问题**深度穿插于各章理论推导、算例、源码/配置实战与章末「思考与追问」中，特色包括：
+全书共 **7 个阶段、14 章 + 1 篇术语表附录**，并将 **19 道核心算法问题与 16 道核心 Infra 问题**深度穿插于各章理论推导、算例、工程配置剖析与章末「思考与追问」中：
 
-- **算法—系统协同视角（Co-design）**：不孤立讲公式，而是阐明每一个算法演进（如 Clip-Higher、GSPO 序列级比率、CISPO 保留高熵探索 token、Keep Routing、DPPO 散度约束、AReaL 解耦锚点）背后对应的显存、MoE 路由漂移、Batch Invariance 与长尾异步调度诱因。
-- **LLM RL 与 Agentic RL 显式对照**：全书在关键机制处设置专用 `Agentic RL 场景差异` 方框与延伸追问，系统对比单轮推理（Math/Code RLVR）与多轮长程交互（Tool-use / Sandbox / TITO / 环境反馈）在 Reward 设计、信用分配、KV Cache 前缀复用、Partial Rollout 与 Staleness 控制上的根本区别。
-- **双格式免编译同步交付**：完整保留 `XeLaTeX` + `TikZ/PGFPlots` 源码工程（`main.tex`、`chapters/*.tex`），同时提供免 TeX 环境的 [`gitbook/`](gitbook/) Markdown 讲义与矢量 SVG 配图，可直接在线或本地阅读。
+- **算法—系统协同视角（Co-design）**：不孤立讲公式，而是阐明每一个算法演进（如 Clip-Higher、GSPO 序列级比率、CISPO 保留高熵探索 token、Keep Routing、DPPO 散度约束、AReaL 解耦锚点）背后对应的显存约束、MoE 路由漂移、Batch Invariance 与长尾异步调度诱因。
+- **LLM RL 与 Agentic RL 显式对照**：全书在关键机制处设置「Agentic RL 场景差异」专题对照与延伸追问，系统对比单轮推理（Math / Code RLVR）与多轮长程交互（Tool-use / Sandbox / TITO / 环境反馈）在 Reward 设计、信用分配、KV Cache 前缀复用、Partial Rollout 与 Staleness 控制上的本质区别。
 - **可延伸追问体系**：每章末尾设置「思考题与追问」及「参考答案、Agentic 对比与追问延伸」，覆盖原题深度剖析与 2–3 层常见面试追问树。
-
-## 获取与阅读
-
-- **免编译直接阅读**：进入 [`gitbook/README.md`](gitbook/README.md) 与 [`gitbook/SUMMARY.md`](gitbook/SUMMARY.md) 逐章阅读（支持 GitBook Git Sync 与 `mdBook` + `KaTeX` 静态站点构建）。
-- **源码编译 PDF**：在安装了 TeX Live（2023+）与 `Noto CJK` 字体的 Linux / 容器环境下运行 `make`，或通过 [`.github/workflows/pdf.yml`](.github/workflows/pdf.yml) 一键构建 `llm-rl-notes.pdf`。
 
 ## 学习路线与目录
 
@@ -40,28 +30,28 @@
 <summary><strong>展开查看完整章节目录（14 章 + 附录）</strong></summary>
 
 - **Part 0：数学基础与强化学习基石**
-  - 第 1 章：[信息论、蒙特卡洛与策略梯度基石](chapters/s0-01-math-pg.tex)（[Markdown](gitbook/s0-01-math-pg.md)）
-  - 第 2 章：[Reward 体系设计与探索机制](chapters/s0-02-reward-exploration.tex)（[Markdown](gitbook/s0-02-reward-exploration.md)）
+  - 第 1 章：[信息论、蒙特卡洛与策略梯度基石](gitbook/s0-01-math-pg.md)
+  - 第 2 章：[Reward 体系设计与探索机制](gitbook/s0-02-reward-exploration.md)
 - **Part 1：偏好对齐与在线蒸馏**
-  - 第 3 章：[从 DPO 到 On-Policy Distillation（OPD）](chapters/s1-01-dpo-opd.tex)（[Markdown](gitbook/s1-01-dpo-opd.md)）
+  - 第 3 章：[从 DPO 到 On-Policy Distillation（OPD）](gitbook/s1-01-dpo-opd.md)
 - **Part 2：PPO、GRPO 与现代策略优化算法族**
-  - 第 4 章：[PPO 与 GRPO 核心机制剖析](chapters/s2-01-ppo-grpo.tex)（[Markdown](gitbook/s2-01-ppo-grpo.md)）
-  - 第 5 章：[后 GRPO 演进谱系：从 Dr.GRPO 到 SimKO 与 Trust Region](chapters/s2-02-grpo-variants.tex)（[Markdown](gitbook/s2-02-grpo-variants.md)）
+  - 第 4 章：[PPO 与 GRPO 核心机制剖析](gitbook/s2-01-ppo-grpo.md)
+  - 第 5 章：[后 GRPO 演进谱系：从 Dr.GRPO 到 SimKO 与 Trust Region](gitbook/s2-02-grpo-variants.md)
 - **Part 3：MoE RL、训推一致性与推理边界 Scaling**
-  - 第 6 章：[MoE RL、训推不一致与 DeepSeek 演进](chapters/s3-01-moe-mismatch.tex)（[Markdown](gitbook/s3-01-moe-mismatch.md)）
-  - 第 7 章：[推理能力涌现与 RL 能力边界 Scaling](chapters/s3-02-reasoning-scaling.tex)（[Markdown](gitbook/s3-02-reasoning-scaling.md)）
+  - 第 6 章：[MoE RL、训推不一致与 DeepSeek 演进](gitbook/s3-01-moe-mismatch.md)
+  - 第 7 章：[推理能力涌现与 RL 能力边界 Scaling](gitbook/s3-02-reasoning-scaling.md)
 - **Part 4：RL 基础设施：显存、精度与推理引擎**
-  - 第 8 章：[显存建模、Offload 与低精度训推（INT8 / FP8）](chapters/s4-01-memory-precision.tex)（[Markdown](gitbook/s4-01-memory-precision.md)）
-  - 第 9 章：[分布式推理、KV Cache 调度与推理引擎剖析](chapters/s4-02-serving-kv-comm.tex)（[Markdown](gitbook/s4-02-serving-kv-comm.md)）
+  - 第 8 章：[显存建模、Offload 与低精度训推（INT8 / FP8）](gitbook/s4-01-memory-precision.md)
+  - 第 9 章：[分布式推理、KV Cache 调度与推理引擎剖析](gitbook/s4-02-serving-kv-comm.md)
 - **Part 5：大规模分布式训练、确定性与异步架构**
-  - 第 10 章：[多机多卡反向传播、MoE EP 与 Long-Context 通信重叠](chapters/s5-01-dist-backprop-moe-lc.tex)（[Markdown](gitbook/s5-01-dist-backprop-moe-lc.md)）
-  - 第 11 章：[确定性训练推理与 Batch Invariance](chapters/s5-02-determinism-invariance.tex)（[Markdown](gitbook/s5-02-determinism-invariance.md)）
-  - 第 12 章：[长尾问题、Partial Rollout 与异步 RL 系统](chapters/s5-03-async-longtail.tex)（[Markdown](gitbook/s5-03-async-longtail.md)）
+  - 第 10 章：[多机多卡反向传播、MoE EP 与 Long-Context 通信重叠](gitbook/s5-01-dist-backprop-moe-lc.md)
+  - 第 11 章：[确定性训练推理与 Batch Invariance](gitbook/s5-02-determinism-invariance.md)
+  - 第 12 章：[长尾问题、Partial Rollout 与异步 RL 系统](gitbook/s5-03-async-longtail.md)
 - **Part 6：主流 RL 框架剖析与工程选型实战**
-  - 第 13 章：[`slime` 与 `AReaL` 架构深度剖析](chapters/s6-01-slime-areal-arch.tex)（[Markdown](gitbook/s6-01-slime-areal-arch.md)）
-  - 第 14 章：[主流框架全景对比与选型实战（VeRL / TRL / Unsloth / AReaL / slime）](chapters/s6-02-framework-selection.tex)（[Markdown](gitbook/s6-02-framework-selection.md)）
+  - 第 13 章：[`slime` 与 `AReaL` 架构深度剖析](gitbook/s6-01-slime-areal-arch.md)
+  - 第 14 章：[主流框架全景对比与选型实战（VeRL / TRL / Unsloth / AReaL / slime）](gitbook/s6-02-framework-selection.md)
 - **附录**
-  - 附录 A：[LLM RL 与 Infra 核心术语表](chapters/appendix-glossary.tex)（[Markdown](gitbook/appendix-glossary.md)）
+  - 附录 A：[LLM RL 与 Infra 核心术语表](gitbook/appendix-glossary.md)
 
 </details>
 
@@ -111,16 +101,3 @@
 | I14 | full async staleness 怎么看，训练时大概是多少？ | 第 12 章 [`s5-03-async-longtail`](gitbook/s5-03-async-longtail.md) |
 | I15 | slime 里 data 怎么流，Megatron 怎么结合，loss 怎么算？ | 第 13 章 [`s6-01-slime-areal-arch`](gitbook/s6-01-slime-areal-arch.md) |
 | I16 | VeRL / TRL / Unsloth / AReaL / slime 你会选哪个？ | 第 14 章 [`s6-02-framework-selection`](gitbook/s6-02-framework-selection.md) |
-
-## 编译与同步命令
-
-```bash
-# 本地无 TeX 环境：重新同步 GitBook Markdown 与矢量 SVG 配图
-make gitbook-local
-
-# 完整 LaTeX + TikZ 环境：并行编译讲义.pdf
-make JOBS=16
-make fast                  # 增量编译
-make ch CH=s2-01-ppo-grpo  # 单章编译
-make gitbook               # 通过 pandoc + xelatex 生成 GitBook
-```

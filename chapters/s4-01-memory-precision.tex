@@ -38,8 +38,9 @@
   width=12.2cm, height=6.4cm,
   bar width=26pt,
   ylabel={每 $1\text{B}$ 参数静态显存倍率（$\times \Psi$ Bytes）},
-  symbolic x coords={PPO Naive, GRPO 朴素共卡, GRPO 参数复用, GRPO 无KL共享, GRPO 全CPU Offload},
-  xtick=data,
+  xtick={1,2,3,4,5},
+  xticklabels={PPO Naive, GRPO 朴素共卡, GRPO 参数复用, GRPO 无KL共享, GRPO 全CPU Offload},
+  enlarge x limits=0.14,
   x tick label style={font=\scriptsize, rotate=14, anchor=east},
   ymin=0, ymax=38,
   legend style={at={(0.98,0.98)}, anchor=north east, font=\scriptsize},
@@ -47,23 +48,23 @@
 ]
 % Actor Weights BF16 (2x)
 \addplot+[fill=blue!65!white] coordinates {
-  (PPO Naive,2) (GRPO 朴素共卡,2) (GRPO 参数复用,2) (GRPO 无KL共享,2) (GRPO 全CPU Offload,2)
+  (1,2) (2,2) (3,2) (4,2) (5,2)
 };
 % Actor Grad + Master + Adam (14x, 0 under full offload)
 \addplot+[fill=blue!30!white] coordinates {
-  (PPO Naive,14) (GRPO 朴素共卡,14) (GRPO 参数复用,14) (GRPO 无KL共享,14) (GRPO 全CPU Offload,0)
+  (1,14) (2,14) (3,14) (4,14) (5,0)
 };
 % Critic (16x)
 \addplot+[fill=purple!55!white] coordinates {
-  (PPO Naive,16) (GRPO 朴素共卡,0) (GRPO 参数复用,0) (GRPO 无KL共享,0) (GRPO 全CPU Offload,0)
+  (1,16) (2,0) (3,0) (4,0) (5,0)
 };
 % Reference + RM (2x+2x or 2x or 0)
 \addplot+[fill=orange!65!white] coordinates {
-  (PPO Naive,4) (GRPO 朴素共卡,2) (GRPO 参数复用,2) (GRPO 无KL共享,0) (GRPO 全CPU Offload,0)
+  (1,4) (2,2) (3,2) (4,0) (5,0)
 };
 % Rollout Weight Copy (2x or 0 shared)
 \addplot+[fill=green!55!black!70] coordinates {
-  (PPO Naive,2) (GRPO 朴素共卡,2) (GRPO 参数复用,0) (GRPO 无KL共享,0) (GRPO 全CPU Offload,0)
+  (1,2) (2,2) (3,0) (4,0) (5,0)
 };
 \legend{Actor 权重($2\Psi$), Actor 梯度/FP32状态($14\Psi$), Critic($16\Psi$), Ref/RM($2\Psi\sim 4\Psi$), 独立 Rollout 副本($2\Psi$)}
 \end{axis}

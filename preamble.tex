@@ -23,6 +23,67 @@
 \usepackage[most]{tcolorbox}
 \usepackage[hidelinks]{hyperref}
 
+% 兼容 xeCJK v3.11.0+ 段落编号跨组传递（#1110）与 TikZ text width 节点的冲突：
+% TikZ node 在内部 \bgroup 上通过 \aftergroup\tikz@fig@collectresetcolor 连续关闭多个外层分组，
+% 若段落编号 carry 回调随后执行，当前分组层级已低于寄存器层级-1（触发 Erroneous variable），
+% 且若回调为 protected 还会导致 \tikz@scan@next@command 的 \tikz@@expand 死循环。
+\ExplSyntaxOn
+\cs_if_exist:NT \__xeCJK_boundary_par_set:n
+  {
+    \cs_new_protected:Npn \__rl_xecjk_par_carry:nn #1#2
+      {
+        \int_compare:nNnT { \tex_currentgrouplevel:D } = {#2}
+          {
+            \tl_if_exist:cT { g__xeCJK_boundary_par_level_#1_tl }
+              { \exp_args:Nv \__xeCJK_boundary_par_set:n { g__xeCJK_boundary_par_level_#1_tl } }
+          }
+      }
+    \cs_new_protected:Npn \__rl_xecjk_ensure_carry:nn #1#2
+      {
+        \cs_if_exist:cF { __rl_xecjk_carry_#1: }
+          {
+            \cs_new:ce { __rl_xecjk_carry_#1: }
+              {
+                \exp_not:N \tex_ifnum:D \exp_not:N \tex_currentgrouplevel:D = #2 ~
+                  \exp_not:n { \__rl_xecjk_par_carry:nn {#1} {#2} }
+                \exp_not:N \tex_fi:D
+              }
+          }
+      }
+    \cs_gset_protected:Npn \__xeCJK_boundary_par_set:n #1
+      {
+        \int_set:Nn \l__xeCJK_boundary_par_int {#1}
+        \int_case:nnT { \tex_currentgrouptype:D }
+          { { 1 } { } { 14 } { } }
+          {
+            \tl_if_exist:cF
+              { g__xeCJK_boundary_par_level_ \int_use:N \tex_currentgrouplevel:D _tl }
+              {
+                \tl_new:c
+                  { g__xeCJK_boundary_par_level_ \int_use:N \tex_currentgrouplevel:D _tl }
+              }
+            \tl_gset:ce
+              { g__xeCJK_boundary_par_level_ \int_use:N \tex_currentgrouplevel:D _tl }
+              {#1}
+            \int_compare:nNnF
+              { \l__xeCJK_boundary_par_carry_level_int } = { \tex_currentgrouplevel:D }
+              {
+                \int_set:Nn \l__xeCJK_boundary_par_carry_level_int
+                  { \tex_currentgrouplevel:D }
+                \use:e
+                  {
+                    \exp_not:N \__rl_xecjk_ensure_carry:nn
+                      { \int_use:N \tex_currentgrouplevel:D }
+                      { \int_eval:n { \tex_currentgrouplevel:D - 1 } }
+                  }
+                \exp_args:Nc \tex_aftergroup:D
+                  { __rl_xecjk_carry_ \int_use:N \tex_currentgrouplevel:D : }
+              }
+          }
+      }
+  }
+\ExplSyntaxOff
+
 \setlist{nosep}
 \renewcommand{\arraystretch}{1.25}
 \graphicspath{{figures/}}

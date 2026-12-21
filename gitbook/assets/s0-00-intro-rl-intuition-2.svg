@@ -1,36 +1,40 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="840" height="310" viewBox="0 0 840 310">
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="280" viewBox="0 0 860 280">
 <defs><marker id="arr" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#374151"/></marker></defs>
-<title>LLM RL End-to-End Loop</title>
-<rect width="840" height="310" fill="#ffffff" rx="6"/>
-<text x="420" y="26" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="13.5" font-weight="700" fill="#111827">LLM RL 端到端闭环架构全景：上半圈为推理与沙盒调度 (Infra)，下半圈为优势与分布式更新</text>
-<rect x="25" y="48" width="225" height="86" rx="8" fill="#f3f4f6" stroke="#4b5563" stroke-width="1.6"/>
-<text x="137.5" y="76.2" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="700" fill="#111827">1. 题库出题</text>
-<text x="137.5" y="93.8" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="400" fill="#111827">Prompt Pool</text>
-<text x="137.5" y="111.2" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="400" fill="#111827">抽一批题 x G 份</text>
-<rect x="305" y="48" width="230" height="86" rx="8" fill="#eef4ff" stroke="#2563eb" stroke-width="1.6"/>
-<text x="420.0" y="76.2" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="700" fill="#111827">2. Rollout 推理采样</text>
-<text x="420.0" y="93.8" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="400" fill="#111827">vLLM / SGLang 吐答案</text>
-<text x="420.0" y="111.2" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="400" fill="#111827">(最耗时: 占 70%~90%!)</text>
-<rect x="590" y="48" width="225" height="86" rx="8" fill="#fff7ed" stroke="#ea580c" stroke-width="1.6"/>
-<text x="702.5" y="76.2" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="700" fill="#111827">3. Verifier / 沙盒判卷</text>
-<text x="702.5" y="93.8" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="400" fill="#111827">数学比对 / pytest 跑单测</text>
-<text x="702.5" y="111.2" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="400" fill="#111827">输出分数 R_i</text>
-<rect x="590" y="192" width="225" height="86" rx="8" fill="#fefce8" stroke="#ca8a04" stroke-width="1.6"/>
-<text x="702.5" y="220.2" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="700" fill="#111827">4. 算优势与纠偏</text>
-<text x="702.5" y="237.8" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="400" fill="#111827">算 A_i、IS 比率</text>
-<text x="702.5" y="255.2" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="400" fill="#111827">(算法主战场!)</text>
-<rect x="305" y="192" width="230" height="86" rx="8" fill="#ecfdf5" stroke="#16a34a" stroke-width="1.6"/>
-<text x="420.0" y="220.2" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="700" fill="#111827">5. Trainer 反向更新</text>
-<text x="420.0" y="237.8" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="400" fill="#111827">Megatron / FSDP 重算</text>
-<text x="420.0" y="255.2" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="400" fill="#111827">梯度裁剪 + AdamW 更新</text>
-<rect x="25" y="192" width="225" height="86" rx="8" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.6"/>
-<text x="137.5" y="220.2" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="700" fill="#111827">6. 权重同步热更新</text>
-<text x="137.5" y="237.8" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="400" fill="#111827">把新参数 theta_new 刷回</text>
-<text x="137.5" y="255.2" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="400" fill="#111827">vLLM / SGLang 引擎</text>
-<line x1="250" y1="91" x2="305" y2="91" stroke="#374151" stroke-width="1.8" marker-end="url(#arr)"/>
-<line x1="535" y1="91" x2="590" y2="91" stroke="#374151" stroke-width="1.8" marker-end="url(#arr)"/>
-<line x1="702" y1="134" x2="702" y2="192" stroke="#374151" stroke-width="1.8" marker-end="url(#arr)"/>
-<line x1="590" y1="235" x2="535" y2="235" stroke="#374151" stroke-width="1.8" marker-end="url(#arr)"/>
-<line x1="305" y1="235" x2="250" y2="235" stroke="#374151" stroke-width="1.8" marker-end="url(#arr)"/>
-<line x1="137" y1="192" x2="137" y2="134" stroke="#7c3aed" stroke-width="1.8" stroke-dasharray="6 4" marker-end="url(#arr)"/>
+<title>LLM Training Five Stages</title>
+<rect width="860" height="280" fill="#ffffff" rx="6"/>
+<text x="430" y="26" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="14" font-weight="700" fill="#111827">大语言模型训练五阶段全景图：从 Pretraining -&gt; SFT -&gt; RLHF -&gt; RLVR -&gt; Agentic RL</text>
+<rect x="18" y="54" width="152" height="195" rx="8" fill="#f3f4f6" stroke="#4b5563" stroke-width="1.6"/>
+<text x="32" y="120.0" text-anchor="start" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11" font-weight="700" fill="#1f2937">1. 预训练</text>
+<text x="32" y="137.0" text-anchor="start" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11" font-weight="400" fill="#1f2937"></text>
+<text x="32" y="154.0" text-anchor="start" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11" font-weight="400" fill="#1f2937">读几万亿字杂书</text>
+<text x="32" y="171.0" text-anchor="start" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11" font-weight="400" fill="#1f2937">唯一任务: 猜下一个词</text>
+<text x="32" y="188.0" text-anchor="start" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11" font-weight="400" fill="#1f2937">-&gt; 懂知识但不会对话</text>
+<line x1="170" y1="152" x2="186" y2="152" stroke="#374151" stroke-width="1.8" marker-end="url(#arr)"/>
+<rect x="186" y="54" width="152" height="195" rx="8" fill="#eef4ff" stroke="#2563eb" stroke-width="1.6"/>
+<text x="200" y="120.0" text-anchor="start" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11" font-weight="700" fill="#1f2937">2. SFT 监督微调</text>
+<text x="200" y="137.0" text-anchor="start" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11" font-weight="400" fill="#1f2937"></text>
+<text x="200" y="154.0" text-anchor="start" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11" font-weight="400" fill="#1f2937">人工写标准问答集</text>
+<text x="200" y="171.0" text-anchor="start" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11" font-weight="400" fill="#1f2937">逐字临摹标准答案</text>
+<text x="200" y="188.0" text-anchor="start" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11" font-weight="400" fill="#1f2937">-&gt; 学会按格式作答</text>
+<line x1="338" y1="152" x2="354" y2="152" stroke="#374151" stroke-width="1.8" marker-end="url(#arr)"/>
+<rect x="354" y="54" width="152" height="195" rx="8" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.6"/>
+<text x="368" y="120.0" text-anchor="start" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11" font-weight="700" fill="#1f2937">3. RLHF 偏好对齐</text>
+<text x="368" y="137.0" text-anchor="start" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11" font-weight="400" fill="#1f2937"></text>
+<text x="368" y="154.0" text-anchor="start" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11" font-weight="400" fill="#1f2937">挑出 '回答 A 胜 B'</text>
+<text x="368" y="171.0" text-anchor="start" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11" font-weight="400" fill="#1f2937">先训裁判 RM 再带练</text>
+<text x="368" y="188.0" text-anchor="start" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11" font-weight="400" fill="#1f2937">-&gt; 语气安全礼貌得体</text>
+<line x1="506" y1="152" x2="522" y2="152" stroke="#374151" stroke-width="1.8" marker-end="url(#arr)"/>
+<rect x="522" y="54" width="152" height="195" rx="8" fill="#fff7ed" stroke="#ea580c" stroke-width="1.6"/>
+<text x="536" y="120.0" text-anchor="start" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11" font-weight="700" fill="#1f2937">4. RLVR 刷题开窍</text>
+<text x="536" y="137.0" text-anchor="start" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11" font-weight="400" fill="#1f2937"></text>
+<text x="536" y="154.0" text-anchor="start" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11" font-weight="400" fill="#1f2937">取消 RM, 用单测脚本</text>
+<text x="536" y="171.0" text-anchor="start" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11" font-weight="400" fill="#1f2937">千万次独立试错打分</text>
+<text x="536" y="188.0" text-anchor="start" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11" font-weight="400" fill="#1f2937">-&gt; 自发学会验算回溯</text>
+<line x1="674" y1="152" x2="690" y2="152" stroke="#374151" stroke-width="1.8" marker-end="url(#arr)"/>
+<rect x="690" y="54" width="152" height="195" rx="8" fill="#ecfdf5" stroke="#16a34a" stroke-width="1.6"/>
+<text x="704" y="120.0" text-anchor="start" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11" font-weight="700" fill="#1f2937">5. Agentic RL</text>
+<text x="704" y="137.0" text-anchor="start" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11" font-weight="400" fill="#1f2937"></text>
+<text x="704" y="154.0" text-anchor="start" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11" font-weight="400" fill="#1f2937">发真电脑进沙盒/Bash</text>
+<text x="704" y="171.0" text-anchor="start" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11" font-weight="400" fill="#1f2937">看报错改代码再重跑</text>
+<text x="704" y="188.0" text-anchor="start" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11" font-weight="400" fill="#1f2937">-&gt; 学会真实世界排错</text>
 </svg>

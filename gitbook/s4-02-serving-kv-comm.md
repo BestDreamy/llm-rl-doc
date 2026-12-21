@@ -11,6 +11,19 @@
 
 {% endhint %}
 
+{% hint style="warning" %}
+**技术年轮：新旧概念图谱**
+
+  - <strong>[经典基石 · 2022–2023]</strong> <strong>Orca Continuous Batching</strong>（OSDI 2022）与 <strong>vLLM PagedAttention</strong>（SOSP 2023）奠定高并发块表推理与 Prefix Caching 基座；
+
+  - <strong>[多分支树革新 · 2024]</strong> <strong>SGLang RadixAttention</strong>（NeurIPS 2024）以基数树动态组织公共分支前缀，天然契合 GRPO $$G$$ 路分支与多轮对话；
+
+  - <strong>[分布式演进 · 2024–2025]</strong> <strong>Mooncake / DistServe PD 分离</strong>（FAST 2025）与 GPUDirect RDMA/NIXL 消除长提示预填充对稳态解码的尾延迟阻塞；
+
+  - <strong>[前沿 MoE/Agent 体系 · 2025–2026]</strong> DeepSeek <strong>MLA + DeepEP IBGDA 双微批乒乓（TBO）</strong> 与 <strong>HiCache + 粘性路由</strong> 成为异步 RL 推理标配。
+
+{% endhint %}
+
 在典型的同步或半异步 LLM RL 训练循环中，<strong>70%$$\sim$$90% 的端到端墙钟时间（Wall-Clock Time）都消耗在 Rollout 推理采样阶段</strong>。理解现代分布式推理引擎内部数据怎么传、显存怎么管、Batch 怎么调，直接决定了相同 GPU 集群每日能吐出的轨迹样本通量（Samples/GPU/Day）。
 
 ## 打通大动脉：分布式推理下的 KV 搬运与多卡通信隐身术
@@ -140,15 +153,48 @@ Agentic RL 的 Multi-Turn Rollout 极其适合结合 <strong>Mooncake / SGLang H
 3.  <strong>共卡（Colocated）模式下的 KV Cache 残余泄露审计（必查坑）</strong>：如果在同一张卡上共卡跑 SGLang/vLLM 与 Megatron/FSDP，切入训练期之前务必通过 API 检查推理引擎的 KV Cache 池是否真的已经通过 `release_memory_occupation` / `sleep(level=2)` 归零释放！如果因为某些悬挂的异步 Agent 请求未能注销而残留了 $$30\%$$ 锁死的推理 KV 显存，Actor 训练前向就会无端瞬间 OOM。
 
 {% hint style="success" %}
-**动手试试：抓取 SGLang/vLLM 核心运行时利用率指标与训练期内存核查**
+**动手试试：抓取推理引擎利用率、控制面接口与计算前缀节省比例**
 
-```bash
-# 1. 实时检查 vLLM Prometheus 关键指标 (KV 使用率, 抢占次数, 队列等待)
-curl -s http://localhost:8000/metrics | grep -E "gpu_cache_usage_perc|num_preemptions|num_requests_(running|waiting)|prefix_cache_hits"
+实战中既要会用 `/metrics` 盯住真实 KV 池水位与抢占次数，也要会用控制面 HTTP API 主动中断长尾并在切入训练期时确认 KV 池彻底清零：
 
-# 2. 实时检查 SGLang Prometheus 关键指标 (token_usage, cache_hit_rate, 调度延迟)
-curl -s http://localhost:30000/metrics | grep -E "sglang:(token_usage|cache_hit_rate|num_running_reqs|num_queue_reqs|gen_throughput)"
+```python
+import urllib.request
+
+# 1. 在 Shell / 脚本中定期巡检 vLLM 或 SGLang 真实运行时指标 (替代失真的 nvidia-smi):
+# vLLM:   curl -s http://localhost:8000/metrics | grep -E "gpu_cache_usage_perc|num_preemptions|prefix_cache_hits"
+# SGLang: curl -s http://localhost:30000/metrics | grep -E "sglang:(token_usage|cache_hit_rate|num_running_reqs|gen_throughput)"
+
+# 2. 共卡切相前的控制面动作示意 (释放 KV 池，防止 Actor 训练 OOM):
+def sglang_abort_and_sleep(base_url="http://localhost:30000", req_id="tail_req_17"):
+    for path, body in [
+        ("/abort_request", f'{{"rid":"{req_id}"}}'),            # 主动砍掉长尾，由上层缓存前缀
+        ("/release_memory_occupation", "{}"),                    # 清空 Radix KV 槽位让出 HBM!
+    ]:
+        req = urllib.request.Request(base_url + path, data=body.encode(), headers={"Content-Type": "application/json"})
+        urllib.request.urlopen(req, timeout=2).read()
+
+# 3. 验证 GRPO (G=16) 与 15-turn Agent 的理论前缀 Prefill 节省量:
+grpo_noprefix, grpo_radix = 16 * 2048, 2048
+agent_noprefix = sum(2048 + t * 1536 for t in range(15))
+agent_radix = 2048 + 14 * 1536
+print(f"GRPO Prefill: {grpo_noprefix} -> {grpo_radix} toks ({grpo_noprefix/grpo_radix:.1f}x reduction)")
+print(f"15-Turn Agent Prefill: {agent_noprefix} -> {agent_radix} toks ({agent_noprefix/agent_radix:.2f}x reduction)")
 ```
+
+<strong>代码逐行拆解</strong>：第 4–5 行直击推理侧三根真正报警线——一旦 `gpu_cache_usage_perc` 或 `token_usage` 接近 $$0.99$$ 且 `num_preemptions` 开始爬坡，说明 KV 池见底爆发重算雪崩；第 8–15 行展示共卡 RL 在切入 Megatron/FSDP 反向前必须做的两步：先 `/abort_request` 收割超时尾巴，再 `/release_memory_occupation` 把推理 KV 压成 $$0\text{ GB}$$；而训练端前向重算严格设置 `use_cache=False`，故训练阶段自身动态 KV 利用率恒为 $$\mathbf{0\%}$$。
+
+{% endhint %}
+
+{% hint style="success" %}
+**对照实验与结果实证：GRPO 与多轮 Agentic 前缀缓存算力实测对照**
+
+运行第 17–21 行的精确 Token 重算核算并与典型生产看板规律对照：
+
+  - <strong>单轮 GRPO（$$G=16$$，Prompt 2048 tokens）</strong>：若关闭 Prefix Cache，同组 16 路必须重复 Prefill 公共题干共 <strong>32,768 tokens</strong>；开启 SGLang RadixAttention / vLLM APC 后，首条落树其余 15 条直接零重算复用，实际新增 Prefill 降至 <strong>2,048 tokens</strong>（前缀 KV 命中率 <strong>$$\mathbf{93.75\%}$$</strong>，首字预填充算力直接省下 <strong>$$\mathbf{16.0\times}$$</strong>）。
+
+  - <strong>15 轮 Agentic SWE 长程交互（初始 2048 tokens，每轮增量 1536 tokens）</strong>：若无树形前缀缓存或因字符串重编码导致前缀失效，15 轮累计需要反复重算 $$\sum_{t=0}^{14}(2048 + 1536t) = \mathbf{192,000\text{ tokens}}$$；在 TITO + `sgl-router` 粘性路由命中 Radix 树时，每轮只增量 Prefill 新吐出的 1536 个观测 token，总重算量仅 <strong>23,552 tokens</strong>（KV 复用率 <strong>$$\mathbf{87.73\%}$$</strong>，累计 Prefill 计算量骤降 <strong>$$\mathbf{8.15\times}$$</strong>）。
+
+  - <strong>训练期反差</strong>：进入 Actor 前向/反向阶段时，`use_cache=False` 下打包序列一次性算出全部 logits，<strong>推理式 KV Cache 利用率实测严格为 $$\mathbf{0\%}$$</strong>，此时集群瓶颈指标由 HBM 带宽转向 <strong>Sequence Packing 非填充有效率（需 $$>95\%$$）</strong> 与 <strong>Training MFU</strong>。
 
 {% endhint %}
 

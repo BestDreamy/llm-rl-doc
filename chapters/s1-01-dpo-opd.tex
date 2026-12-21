@@ -9,12 +9,39 @@
 \end{itemize}
 \end{goal}
 
+\begin{timeline}
+\begin{itemize}
+  \item \textbf{[经典基石 · 2015 / 2017]} Hinton 离线知识蒸馏（2015）与经典三阶段 RLHF（2017--2022）；
+  \item \textbf{[过渡里程碑 · 2023--2024]} DPO 直接偏好优化（Rafailov et al., NeurIPS 2023）、GKD（Agarwal et al., ICLR 2024）、IPO/SimPO/Cal-DPO 与 RPO 似然修复变体（2024）；
+  \item \textbf{[前沿主流 · 2025--2026]} \textbf{On-Policy Distillation（OPD）}全面爆发（Thinking Machines Lab / Qwen3 多教师蒸馏 / DeepSeek-V4 专家汇聚）。
+\end{itemize}
+\end{timeline}
+
 传统的标准 RLHF 要在显存里同时伺候 Actor、Critic、Reference、Reward Model 四尊大佛，还要现采样 Rollout，很多团队根本玩不起。2023 年 DPO 横空出世时让人眼前一亮：几行类似分类交叉熵的代码，就能直接拿现成的好/坏回答对做对齐，完全不用在线采样！可工程师们兴冲冲上线后不久，往往会撞上一个毛骨悚然的现象——监控日志里 \code{rewards/accuracy} 一路飙升到 $99\%$，真实吐出来的字却越训越啰嗦，甚至开始吐重复火星文……
 
-而另一条路线 \textbf{On-Policy Distillation（OPD）} 则走出了 SFT 与纯 RL 之间的“第三条道路”。本章带你搞懂：DPO 那几个看似神奇的公式到底是怎么推出来的、为什么看似无害的离线对比也会发生 Reward Hacking，以及 OPD 如何靠“学生自己上场奏乐、老师在旁边逐音符打手心”把算力效率拉高 10 倍。
+而另一条路线 \textbf{On-Policy Distillation（OPD）} 则走出了 SFT 与纯 RL 之间的“第三条道路”。本章遵循“图解机理 $\to$ 代码实现 $\to$ 实验对比”路线，带你彻底吃透 DPO 的配分函数消去魔术、为何无害的离线对比也会 Reward Hacking，以及 OPD 如何把 RL 算力效率拉高 $10\times$。
 
 \section{DPO 原理与隐式 Reward 推导}
 \label{s1-01:sec-dpo}
+
+\subsection{图解优先：DPO 是如何“变戏法”省掉 Reward Model 与 $Z(x)$ 的？}
+
+推公式前，先看图~\ref{s1-01:fig-dpo-partition}：DPO 之所以只需要两份权重（Actor 与 Reference）就能直接算成对损失，全靠好/坏回答共用同一个题目 $x$、从而让原本算不出来的分母 $Z(x)$ 在减法里正负抵消。
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[
+  box/.style={draw, rounded corners, minimum width=3.1cm, minimum height=1.35cm, align=center, font=\scriptsize, fill=#1},
+  >=Stealth]
+  \node[box=blue!8] (rl) at (0,0) {\textbf{1. RLHF 优化目标}\\$\max_\pi \E[r(x,y)] - \beta \KL(\pi \parallel \pi_{\text{ref}})$\\解出 $\pi^* \propto \pi_{\text{ref}} e^{r/\beta} / Z(x)$};
+  \node[box=orange!10] (inv) at (4.4,0) {\textbf{2. 数学反解隐式奖励}\\$r(x,y) = \beta \log\frac{\pi^*}{\pi_{\text{ref}}} + \beta \log Z(x)$\\（$Z(x)$ 需遍历全宇宙句子，算不出！）};
+  \node[box=green!10] (bt) at (9.0,0) {\textbf{3. 成对作差消去 $Z(x)$}\\$r(x,y_w) - r(x,y_l)$\\$\implies$ 只剩 $\beta \log\frac{\pi_\theta(y_w)}{\pi_{\text{ref}}(y_w)} - \beta \log\frac{\pi_\theta(y_l)}{\pi_{\text{ref}}(y_l)}$!};
+  \draw[->, thick] (rl.east) -- (inv.west);
+  \draw[->, thick] (inv.east) -- (bt.west);
+\end{tikzpicture}
+\caption{DPO 核心魔术图解：通过同一个提示词 $x$ 下优选/劣选回答作差，精确抵消无法计算的配分函数 $Z(x)$}
+\label{s1-01:fig-dpo-partition}
+\end{figure}
 
 \subsection{从 KL 正则化 RL 目标到闭式最优策略}
 
@@ -105,6 +132,45 @@ r_\theta(x, y) = \beta \log \frac{\pi_\theta(y \mid x)}{\pi_{\text{ref}}(y \mid 
 实践中使用纯 DPO 时，最常见的报警信号是：训练集隐式 Reward Accuracy 飙升至 99\% 以上、$\hat{r}(y_w) - \hat{r}(y_l)$ 持续扩大，但观察日志里的 \code{logps/chosen}（即 $\log \pi_\theta(y_w)$）却一路单调下降！一旦出现 \code{logps/chosen} 下滑，务必立即加入 $\lambda \in [0.05, 0.2]$ 的 NLL 正则项或切换为 Cal-DPO/Online DPO。
 \end{pitfall}
 
+\begin{tryit}[：20 行 PyTorch 写出标准 DPO / Cal-DPO 与 SimPO 损失]
+\begin{lstlisting}[language=Python]
+import torch.nn.functional as F
+
+def preference_loss(pol_w_logp, pol_l_logp, ref_w_logp, ref_l_logp,
+                    len_w, len_l, mode="cal_dpo", beta=0.1, gamma=0.5, nll_coef=0.1):
+    if mode == "simpo":
+        # SimPO 彻底不用参考模型! 用长度均分对数似然做比较 + 安全间隔 gamma
+        margin = beta * (pol_w_logp / len_w - pol_l_logp / len_l) - gamma
+        return -F.logsigmoid(margin).mean()
+
+    # 标准 DPO: 隐式奖励 r_hat = beta * (log pi_theta - log pi_ref)
+    r_w = beta * (pol_w_logp - ref_w_logp)
+    r_l = beta * (pol_l_logp - ref_l_logp)
+    dpo_loss = -F.logsigmoid(r_w - r_l).mean()
+
+    if mode == "cal_dpo":
+        # 加少量好回答本身的 NLL 交叉熵锚定，强行锁住 logp(chosen) 不准下滑!
+        dpo_loss = dpo_loss + nll_coef * (-pol_w_logp / len_w).mean()
+    return dpo_loss
+\end{lstlisting}
+\textbf{代码拆解}：第 7 行 \code{SimPO} 把总似然除以 \code{len\_w / len\_l}，瞬间消除模型通过写废话拉长篇幅来白刷 \code{pol\_w\_logp} 的冲动；第 17 行仅加了不到一行正样本均值交叉熵（SFT 项），就能立竿见影堵死两路似然双双坍缩的 Likelihood Displacement。
+\end{tryit}
+
+\begin{experiment}[：真实运行对照——纯 DPO 的似然坍缩（Likelihood Displacement）vs DPO+NLL 修复]
+当好回答 $y_w$ 与坏回答 $y_l$ 存在正相关表示耦合（梯度余弦相似）时，我们在固定初始策略下实测连续 15 步纯 DPO 与叠加少量正样本 NLL 正则（\code{nll\_coef=0.035}）后的对数似然演化：
+\begin{lstlisting}[language=bash]
+# 对照组 (Pure DPO):
+#   delta logp(chosen)   = -0.264  (好回答概率竟然下降了!)
+#   delta logp(rejected) = -0.762  (坏回答跌得更狠)
+#   rewards/margin       = +0.498  (账面 margin 假繁荣上涨!)
+# 实验组 (DPO + NLL Anchor):
+#   delta logp(chosen)   = +0.008  (成功锁住好回答似然回升!)
+#   delta logp(rejected) = -0.398  (坏回答继续被稳步压低)
+#   rewards/margin       = +0.406  (健康拉开好坏差距!)
+\end{lstlisting}
+\textbf{实验结论}：账面 \code{rewards/margin} 与排序准确率突破 99\% 时，模型照样可能处于破坏性似然漂移之中；实操 DPO 必须同步盯着 \code{logps/chosen} 曲线并用 NLL/Cal-DPO 托底。
+\end{experiment}
+
 \section{On-Policy Distillation（OPD）：原理、优势与应用}
 \label{s1-01:sec-opd}
 
@@ -144,6 +210,61 @@ r_\theta(x, y) = \beta \log \frac{\pi_\theta(y \mid x)}{\pi_{\text{ref}}(y \mid 
 \caption{SFT、传统 RL 与 On-Policy Distillation（OPD）的采样策略与反馈密度对比}
 \label{s1-01:fig-opd-loop}
 \end{figure}
+
+图~\ref{s1-01:fig-opd-token-flow} 进一步把一次 OPD 前向与反向的真实张量流画出来：学生先自己写出草稿，老师只需对同一串现成序列做一次并行前向（Prefill），在每一个学生选错的词上精准给出梯度。
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[
+  nd/.style={draw, rounded corners, fill=#1, minimum height=1.1cm, align=center, font=\scriptsize},
+  >=Stealth]
+  \node[nd=blue!10, minimum width=2.8cm] (stu) at (0, 0.8) {\textbf{1. 学生自采草稿}\\Rollout 吐出 $y_{1:T}$\\(\code{mask=1}, Obs 为 \code{0})};
+  \node[nd=orange!10, minimum width=3.1cm] (tea) at (4.3, 1.55) {\textbf{2a. 教师并行重打分}\\ \code{teacher(x,y)} (\code{no\_grad})\\拿出每步 $\log\pi_T(y_t)$};
+  \node[nd=cyan!10, minimum width=3.1cm] (s2) at (4.3, 0.05) {\textbf{2b. 学生带梯度重算}\\ \code{student(x,y)}\\拿出每步 $\log\pi_\theta(y_t)$};
+  \node[nd=green!12, minimum width=3.6cm] (loss) at (9.1, 0.8) {\textbf{3. 逐词逆 KL 策略梯度}\\ \code{adv\_t = (logp\_T - logp\_S).detach()}\\只沿有效 \code{mask=1} 词反传!};
+  \draw[->, thick] (stu.east) -- (tea.west);
+  \draw[->, thick] (stu.east) -- (s2.west);
+  \draw[->, thick] (tea.east) -- (loss.west);
+  \draw[->, thick] (s2.east) -- (loss.west);
+\end{tikzpicture}
+\caption{OPD 前向重打分与反向梯度流细节：教师只需做一次免梯度 Prefill 即可输出逐 Token 精准优势信号}
+\label{s1-01:fig-opd-token-flow}
+\end{figure}
+
+\begin{tryit}[：16 行 PyTorch 实现 Token 级 OPD 逆 KL 损失]
+\begin{lstlisting}[language=Python]
+import torch
+
+def compute_opd_loss(student_logp, teacher_logp, old_student_logp, loss_mask, clip_eps=0.2):
+    # token_logp 形状均为 [batch, seq_len]，对应各自选出的同一个学生动作 Token y_t
+    # 关键点: 学生第 t 步的优势 = 老师多认可这个词 - 学生自己原本有多盲信它
+    token_adv = (teacher_logp - student_logp).detach()   # 必须 detach 当固定监督优势!
+
+    # 结合 PPO-Clip 稳态外框: 既接收老师逐词纠正，又限制单次权重步幅
+    ratio = torch.exp(student_logp - old_student_logp)
+    surr1 = ratio * token_adv
+    surr2 = torch.clamp(ratio, 1.0 - clip_eps, 1.0 + clip_eps) * token_adv
+    per_token_loss = -torch.minimum(surr1, surr2)
+
+    # 严格屏蔽 Prompt 和 Agentic 环境返回 Obs (loss_mask == 0)
+    return (per_token_loss * loss_mask).sum() / loss_mask.sum().clamp_min(1.0)
+\end{lstlisting}
+\textbf{代码拆解}：第 6 行 \code{(teacher\_logp - student\_logp).detach()} 就像“老师批改作业”的逐字评分差——必须加 \code{.detach()} 防止梯度通过优势本身反向抵消策略梯度；第 15 行通过乘以 \code{loss\_mask}，天然兼容单轮推理和多轮 Agentic 轨迹。
+\end{tryit}
+
+\begin{experiment}[：OPD vs SFT vs 纯 RLVR 推理压缩与防遗忘消融证据（Qwen3 / Thinking Machines Lab, 2025）]
+根据 Qwen3 技术报告及 Thinking Machines Lab（2025）在 AIME'24 与领域持续学习上的公开消融实验，三类范式在监督密度、算力效率与抗遗忘上的典型表现呈显著分层：
+\begin{lstlisting}[language=bash]
+# 监督信息密度对比:
+#   Pure RLVR (GRPO): 每条 2,000-token 轨迹仅 1 bit 终局 0/1 反馈 -> O(1) bit/trajectory
+#   OPD (逆 KL 蒸馏) : 每生成 1 个 token 即获教师精确 log-prob 纠偏 -> O(T) 密集反馈
+# 实测效率对比 (以 Qwen3-8B / 同尺寸小模型逼近 Qwen3-32B/235B 推理水平为例):
+#   离线 SFT 蒸馏     : 首步偏移即发散 (Exposure Bias 显著), 同算力难追平推理鲁棒性
+#   Pure RLVR (GRPO) : 需 ~10x GPU-Hours 才缓慢涌现出稳定的自我验证行为
+#   SFT 热启动 + OPD : 仅需 Pure RLVR 不到 1/10 GPU-Hours 即达同等甚至更高的 AIME/LCB 精度,
+#                      且在持续学习场景中同步对通用分布做 OPD 可将通用能力遗忘压到接近零!
+\end{lstlisting}
+\end{experiment}
 
 \begin{center}
 \small

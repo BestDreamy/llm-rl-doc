@@ -8,6 +8,14 @@
 \end{itemize}
 \end{goal}
 
+\begin{timeline}
+\begin{itemize}
+  \item \textbf{[生态脚手架起点 · 2020--2024]} HuggingFace \textbf{TRL}（2020--2024）以极简单文件 Trainer 普及 DPO、PPO 与 GRPO 科研实验；
+  \item \textbf{[单卡省显存与共卡重分片突破 · 2024]} \textbf{Unsloth}（2024，Triton 融合核减 70\% 显存）与字节 \textbf{VeRL / HybridFlow}（2024.09，3D HybridEngine）确立单卡与多卡开源通用基座；
+  \item \textbf{[千卡全异步与 MoE/Agent 工业栈 · 2025--2026]} \textbf{AReaL}（2025.05，流式全异步）与 \textbf{slime}（2025--2026，SGLang + Megatron + TITO/APRIL）补齐极端长尾 CoT、千亿稀疏 MoE 与工业多轮沙盒代理的生产闭环。
+\end{itemize}
+\end{timeline}
+
 在经历了前面十四章的数学直觉、算法谱系、显存算术、分布式反向、确定性以及异步架构的洗礼后，全书来到最后一个也是最贴近真实项目拍板的终极问题（I16）：\textbf{面对 VeRL、TRL、Unsloth、AReaL、slime 五大框架，在真实工程与资源约束下究竟该把宝押在哪一个？}
 
 你可以先记住一张生动的“五虎将人物画像”：单兵省显存奇兵 \textbf{Unsloth}、教学改公式极简脚手架 \textbf{TRL}、中大集群全能六边形战士 \textbf{VeRL}、全异步拆栅栏流式建筑师 \textbf{AReaL}，以及深耕 SGLang+Megatron 千亿 MoE 与 Agent TITO 的重装引擎 \textbf{slime}。
@@ -15,7 +23,32 @@
 \section{五大天王横向解剖：VeRL / TRL / Unsloth / AReaL / slime 拼什么？}
 \label{s6-02:sec-frameworks}
 
-架构选型没有放之四海而皆准的“银弹”，任何脱离\textbf{硬件卡数规模、模型结构（Dense vs 大规模 MoE）、任务长尾与交互形态（单轮 RLVR vs 多轮 Agentic）以及团队工程背景}去空谈孰优孰劣都是外行之谈。表~\ref{s6-02:tab-frameworks} 从七个硬核工程维度给出了五大主流框架的横向剖面对照。
+架构选型没有放之四海而皆准的“银弹”，任何脱离\textbf{硬件卡数规模、模型结构（Dense vs 大规模 MoE）、任务长尾与交互形态（单轮 RLVR vs 多轮 Agentic）以及团队工程背景}去空谈孰优孰劣都是外行之谈。先看图~\ref{s6-02:fig-selection-tree} 的四维选型决策树一秒落位自身约束区间，再结合表~\ref{s6-02:tab-frameworks} 逐项核对七大硬核工程参数。
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[
+  q/.style={draw, diamond, aspect=2.1, fill=yellow!12, align=center, font=\scriptsize, inner sep=1.5pt},
+  ans/.style={draw, rounded corners, fill=#1, minimum width=3.1cm, minimum height=0.95cm, align=center, font=\footnotesize\bfseries},
+  >=Stealth]
+  \node[q] (q1) at (0, 3.0) {算力规模 $\le 1\text{--}8$ 卡\\且仅做 LoRA / 小规模验证？};
+  \node[ans=gray!15] (a1) at (-4.8, 1.5) {选 \textbf{Unsloth}（单卡省显存）\\或 \textbf{TRL}（极速改算法原型）};
+  \node[q] (q2) at (2.8, 1.4) {是否需通用平衡、\\快速切多后端/多算法基线？};
+  \node[ans=blue!12] (a2) at (-2.0, -0.3) {选 \textbf{VeRL}\\（HybridEngine 同步/单步异步首选）};
+  \node[q] (q3) at (5.5, -0.3) {痛点偏重“千亿 MoE / Agent TITO”\\还是“极端长尾 CoT 满载吞吐”？};
+  \node[ans=green!12] (a3) at (1.8, -2.1) {选 \textbf{slime}\\(SGLang + Megatron + APRIL + TITO)};
+  \node[ans=orange!14] (a4) at (7.4, -2.1) {选 \textbf{AReaL}\\(全异步 + Partial + Decoupled PPO)};
+
+  \draw[->, thick] (q1.west) -| node[above, font=\scriptsize] {是} (a1.north);
+  \draw[->, thick] (q1.east) -| node[above, font=\scriptsize] {否(多机多卡)} (q2.north);
+  \draw[->, thick] (q2.west) -| node[above, font=\scriptsize] {是} (a2.north);
+  \draw[->, thick] (q2.east) -| node[above, font=\scriptsize] {专精极限压榨} (q3.north);
+  \draw[->, thick] (q3.south west) -- node[left, font=\scriptsize] {MoE / Agentic} (a3.north);
+  \draw[->, thick] (q3.south east) -- node[right, font=\scriptsize] {极长尾异步 CoT} (a4.north);
+\end{tikzpicture}
+\caption{面向真实业务约束与集群规模的五大 LLM RL 框架选型决策树}
+\label{s6-02:fig-selection-tree}
+\end{figure}
 
 \begin{table}[htbp]
 \centering
@@ -74,32 +107,7 @@ Agentic 多轮 TITO 支持 & 较弱 & 基础 Tool Calling 模板 & 多轮插件�
 \section{工程决策框架与面试高分选型路径}
 \label{s6-02:sec-decision-tree}
 
-在技术面试或系统架构评审会上遇到 I16 时，切忌直接拍脑门说“我只选 XXX”。高段位回答应当遵循 \textbf{“先定约束边界 $\to$ 分级决策落位（图~\ref{s6-02:fig-selection-tree}） $\to$ 说清演进切换拐点”} 的结构化思路：
-
-\begin{figure}[htbp]
-\centering
-\begin{tikzpicture}[
-  q/.style={draw, diamond, aspect=2.1, fill=yellow!12, align=center, font=\scriptsize, inner sep=1.5pt},
-  ans/.style={draw, rounded corners, fill=#1, minimum width=3.1cm, minimum height=0.95cm, align=center, font=\footnotesize\bfseries},
-  >=Stealth]
-  \node[q] (q1) at (0, 3.0) {算力规模 $\le 1\text{--}8$ 卡\\且仅做 LoRA / 小规模验证？};
-  \node[ans=gray!15] (a1) at (-4.8, 1.5) {选 \textbf{Unsloth}（单卡省显存）\\或 \textbf{TRL}（极速改算法原型）};
-  \node[q] (q2) at (2.8, 1.4) {是否需通用平衡、\\快速切多后端/多算法基线？};
-  \node[ans=blue!12] (a2) at (-2.0, -0.3) {选 \textbf{VeRL}\\（HybridEngine 同步/单步异步首选）};
-  \node[q] (q3) at (5.5, -0.3) {痛点偏重“千亿 MoE / Agent TITO”\\还是“极端长尾 CoT 满载吞吐”？};
-  \node[ans=green!12] (a3) at (1.8, -2.1) {选 \textbf{slime}\\(SGLang + Megatron + APRIL + TITO)};
-  \node[ans=orange!14] (a4) at (7.4, -2.1) {选 \textbf{AReaL}\\(全异步 + Partial + Decoupled PPO)};
-
-  \draw[->, thick] (q1.west) -| node[above, font=\scriptsize] {是} (a1.north);
-  \draw[->, thick] (q1.east) -| node[above, font=\scriptsize] {否(多机多卡)} (q2.north);
-  \draw[->, thick] (q2.west) -| node[above, font=\scriptsize] {是} (a2.north);
-  \draw[->, thick] (q2.east) -| node[above, font=\scriptsize] {专精极限压榨} (q3.north);
-  \draw[->, thick] (q3.south west) -- node[left, font=\scriptsize] {MoE / Agentic} (a3.north);
-  \draw[->, thick] (q3.south east) -- node[right, font=\scriptsize] {极长尾异步 CoT} (a4.north);
-\end{tikzpicture}
-\caption{面向真实业务约束与集群规模的五大 LLM RL 框架选型决策树}
-\label{s6-02:fig-selection-tree}
-\end{figure}
+在技术面试或系统架构评审会上遇到 I16 时，切忌直接拍脑门说“我只选 XXX”。高段位回答应当遵循 \textbf{“先定约束边界 $\to$ 对照决策树落位（图~\ref{s6-02:fig-selection-tree}） $\to$ 说清演进切换拐点”} 的结构化思路：
 
 \subsection{从零到千卡的团队演进迁移拐点}
 
@@ -136,7 +144,17 @@ architecture: full_async_producer_consumer (staleness_max=4)
 partial_rollout: interruptible_discard_kv_and_reprefill
 algorithm: decoupled_ppo (proximal_anchor + behavior_is)
 \end{lstlisting}
+\textbf{配置逐行导读}：场景 1 用 VeRL 共卡 \code{colocate: true} 配合 \code{kl\_coef=0.0} 省掉 Ref 模型；场景 2 用 slime 打通 \code{sgl-router} 与 \code{APRIL}、\code{tito=true} 解决多轮漂移，同时开 \code{icepop + keep\_routing} 兜底千亿 MoE 路由翻转；场景 3 用 AReaL 将 \code{staleness\_max} 锁死在 $4$ 步并用 \code{decoupled\_ppo} 稳定吃进跨版本部分生成序列。
 \end{tryit}
+
+\begin{experiment}[：五大框架工程落位定量权衡对照与迁移动线实证]
+汇总五套系统在开源文档、论文及典型集群规模下的关键工程量化边界，帮助团队识别真实的切换拐点：
+\begin{itemize}
+  \item \textbf{单兵 / 原型期（Unsloth vs TRL）}：\textbf{Unsloth} 凭借定制 Triton 核与分块 Cross-Entropy，可在单卡上削减约 \textbf{$70\%$ GRPO 静态与激活显存}（24\,GB 消费卡即可跑通 7B LoRA GRPO）；\textbf{TRL} 单文件 \code{GRPOTrainer} 能在 \textbf{1 天内}完成新公式（如 SimKO/MaxRL）冷启动与 Verifier 闭环校验，但一旦升至 32B+ 全参多机，其串行生成与通信扩展迅速落后专精引擎。
+  \item \textbf{中大规模通用期（VeRL HybridFlow, EuroSys 2025）}：通过 3D HybridEngine 消除共卡参数重分片冗余，在 8--64 卡规模下实现最稳健的算法全家桶覆写能力与同步采样效率对齐。
+  \item \textbf{生产级异步与 MoE/Agent 跃迁期（AReaL vs slime）}：当同步共卡看板里观测到长尾气泡占比 \textbf{$>40\%$（参见第 13 章实验实证：5\% 长尾率在 $G=32$ 下拖垮 $80.6\%$ 批次）}、或跨机千亿 MoE 同步耗时占比攀升、或 Agent 字符串重构引发 BPE 边界漂移时，应果断触发框架切换——\textbf{AReaL}（arXiv:2505.24298）实测可在 32K--64K CoT 异步池拿下同步基线 \textbf{$\sim 2.77\times$ 有效吞吐}（需以同样本量 $\text{pass@}1$ 曲线不退化 $>1\%\sim 2\%$ 为迁移验收铁律）；\textbf{slime} 则依托 TITO 零漂移、APRIL 主动长尾截断与 Megatron CUDA IPC 分桶实现多轮 MoE Agent 的端到端稳定性。
+\end{itemize}
+\end{experiment}
 
 \begin{summary}
 \begin{itemize}

@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="240" viewBox="0 0 820 240">
+<defs><marker id="arr" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#374151"/></marker></defs>
+<title>OPD Token-Level Tensor Flow</title>
+<rect width="820" height="240" fill="#ffffff" rx="6"/>
+<text x="410" y="24" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="13" font-weight="700" fill="#111827">OPD 前向重打分与反向梯度流：教师只需一次免梯度 Prefill 即可产出逐 Token 密集优势</text>
+<rect x="25" y="82" width="190" height="96" rx="8" fill="#eef4ff" stroke="#2563eb" stroke-width="1.6"/>
+<text x="120.0" y="115.2" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="700" fill="#111827">1. 学生自采草稿</text>
+<text x="120.0" y="132.8" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="400" fill="#111827">Rollout 吐出 y_{1:T}</text>
+<text x="120.0" y="150.2" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="400" fill="#111827">(mask=1, Obs 为 0)</text>
+<rect x="275" y="44" width="215" height="76" rx="8" fill="#fff7ed" stroke="#ea580c" stroke-width="1.6"/>
+<text x="382.5" y="67.2" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="700" fill="#111827">2a. 教师并行重打分</text>
+<text x="382.5" y="84.8" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="400" fill="#111827">teacher(x,y) [no_grad]</text>
+<text x="382.5" y="102.2" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="400" fill="#111827">拿出每步 log pi_T(y_t)</text>
+<rect x="275" y="142" width="215" height="76" rx="8" fill="#f0fdfa" stroke="#0d9488" stroke-width="1.6"/>
+<text x="382.5" y="165.2" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="700" fill="#111827">2b. 学生带梯度重算</text>
+<text x="382.5" y="182.8" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="400" fill="#111827">student(x,y)</text>
+<text x="382.5" y="200.2" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="400" fill="#111827">拿出每步 log pi_theta(y_t)</text>
+<rect x="545" y="82" width="250" height="96" rx="8" fill="#ecfdf5" stroke="#16a34a" stroke-width="1.6"/>
+<text x="670.0" y="115.2" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="700" fill="#111827">3. 逐词逆 KL 策略梯度</text>
+<text x="670.0" y="132.8" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="400" fill="#111827">adv_t = (logp_T - logp_S).detach()</text>
+<text x="670.0" y="150.2" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="400" fill="#111827">仅沿有效 mask=1 词反向传播!</text>
+<line x1="215" y1="118" x2="275" y2="82" stroke="#374151" stroke-width="1.8" marker-end="url(#arr)"/>
+<line x1="215" y1="142" x2="275" y2="180" stroke="#374151" stroke-width="1.8" marker-end="url(#arr)"/>
+<line x1="490" y1="82" x2="545" y2="118" stroke="#374151" stroke-width="1.8" marker-end="url(#arr)"/>
+<line x1="490" y1="180" x2="545" y2="142" stroke="#374151" stroke-width="1.8" marker-end="url(#arr)"/>
+</svg>

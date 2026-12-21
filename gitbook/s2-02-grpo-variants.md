@@ -11,6 +11,17 @@
 
 {% endhint %}
 
+{% hint style="warning" %}
+**技术年轮：新旧概念图谱**
+
+  - <strong>[经典信任域起源 · 2015 / 2017]</strong> TRPO 二阶 KL 信任域（Schulman et al., 2015）与 PPO 一阶比率裁剪（2017）；
+
+  - <strong>[2025 上半场密集爆发]</strong> <strong>Dr.GRPO</strong> 与 <strong>DAPO</strong>（2025.03 并行攻克长度/难度偏置与熵坍缩）、<strong>AReaL</strong> Decoupled PPO（2025.05 解决异步锚点撕裂）、<strong>GSPO</strong>（Qwen 2025.05 序列级稳 MoE）与 <strong>CISPO</strong>（MiniMax-M1 2025.06）；
+
+  - <strong>[2025 下半场–2026 最前沿]</strong> <strong>SAPO</strong>（Qwen3-VL 连续软门控）、<strong>DPPO</strong>（Binary-TV/KL 直接散度约束）、<strong>MaxRL</strong>（高阶 $$\text{pass@}k$$ 探索）与 <strong>SimKO</strong>（分叉词 Top-$$K$$ 非对称平滑）。
+
+{% endhint %}
+
 2025 年初 DeepSeek-R1-Zero 发布后，GRPO 凭借“砍掉 Critic、几行代码即可启动推理 RL”一夜风靡开源界。但工程师们很快发现，把原版 GRPO 直接推到 $$32\text{k}\sim 128\text{k}$$ 超长思考链、千亿级稀疏 MoE 模型以及异步多机框架上时，四个隐藏裂缝同时裂开了：<strong>长短题与难易题算歪了账（归一化偏置）</strong>、<strong>罕见好词被剪裁踢出导致思路单一（熵坍缩）</strong>、<strong>一个专家切走就令整句概率比炸飞（粒度失配）</strong>，以及 <strong>多试几次投票反而不如老模型（$$\text{pass@}k$$ 退化）</strong>。
 
 2025–2026 年如雨后春笋般冒出的八大新算法，名字多到令人眼花缭乱；但只要按这四个病根对号入座（图 6.1），你会发现每一招都是手术刀级的精准修复。
@@ -44,6 +55,12 @@
 <strong>DAPO 的缺点</strong>：（1）<strong>Dynamic Sampling 在训练后期或超难题上计算开销显著膨胀</strong>——如果大量题目全对或全错，为了凑齐一个纯有效 Batch 可能需要过采样 $$2\times\sim 3\times$$ 推理请求，且造成各节点负载波动；（2）仍然停留在<strong>逐 token 比率剪裁</strong>的框架下，遇到超大规模 MoE 训推路由不一致时，单 token $$r_t$$ 的方差问题依然严峻。
 
 ## 粒度匹配与平滑门控：GSPO、CISPO 与 SAPO
+
+先看图 6.2——不用硬背公式，只要盯着横轴比率 $$r_t$$ 从 $$0.6$$ 涨到 $$1.8$$ 时三条梯度权重曲线的不同命运，你一辈子也不会混淆 GRPO、CISPO 和 SAPO：GRPO 在边界处一刀砍断（$$0$$ 梯度悬崖），CISPO 把倍数封顶但死保梯度不断，而 SAPO 用平滑钟形衰减“柔顺减速”。
+
+![](assets/s2-02-grpo-variants-2.svg)
+
+*图 6.2　GRPO 硬悬崖归零、CISPO 停止梯度封顶保留、SAPO 软门控平滑衰减的梯度乘数对比曲线*
 
 ### GSPO（Group Sequence Policy Optimization）
 
@@ -163,13 +180,76 @@ $$
 | <strong>MaxRL</strong> | Trajectory | $$\text{pass@}k$$ 谐波级数逼近 MLE，保护难题低概率探索 | 除以成功数对 False Positive 验证噪声方差极其敏感 |
 | <strong>SimKO</strong> | Token/Vocab | 高熵分叉词 Top-$$K$$ 正平滑 + 重罚错误 Rank-1 | 依赖高熵阈值与 Top-$$K$$ 词表分布梯度定制，易误伤格式语法词 |
 
+{% hint style="success" %}
+**动手试试：一份 PyTorch 代码看懂六大主流变体的真实单行差异**
+
+与其死记八组公式，不如把它们的损失计算写进同一个 Python 函数对照对比——你会惊讶地发现，学术论文里看似天差地别的算法，在 PyTorch 里往往只差一两行张量算子：
+
+```python
+import torch
+
+def unified_rl_loss(new_logp, old_logp, adv, mask, variant="grpo"):
+    log_r = new_logp - old_logp
+    ratio = torch.exp(log_r)                              # 逐 token 比率 r_t
+
+    if variant == "dapo":                                 # 1. 非对称放宽上界 + Token 均摊
+        surr = torch.minimum(ratio * adv, torch.clamp(ratio, 0.8, 1.28) * adv)
+        return -(surr * mask).sum() / mask.sum()
+    if variant == "gspo":                                 # 2. 序列级几何平均 (稳 MoE!)
+        seq_len = mask.sum(dim=-1, keepdim=True).clamp_min(1.0)
+        s = torch.exp((log_r * mask).sum(dim=-1, keepdim=True) / seq_len)
+        surr = torch.minimum(s * adv, torch.clamp(s, 0.996, 1.004) * adv)
+        return -(surr * mask).mean()
+    if variant == "cispo":                                # 3. 只剪权重不截梯度 (保 Wait!)
+        weight = torch.clamp(ratio, 0.8, 1.28).detach()   # Stop-Grad! new_logp 照样传梯度!
+        return -(weight * adv * new_logp * mask).sum() / mask.sum()
+    if variant == "sapo":                                 # 4. Sigmoid 连续软门控 (减速带)
+        tau = torch.where(adv >= 0, 1.0, 2.0)
+        gate = torch.sigmoid(tau * (ratio - 1.0)) * 4.0 / tau
+        return -(gate * adv * mask).sum() / mask.sum()
+    if variant == "dppo":                                 # 5. Binary-TV 散度直接开关
+        p_new, p_old = torch.exp(new_logp), torch.exp(old_logp)
+        in_region = ((p_new - p_old).abs() <= 0.05).float()
+        return -(in_region * ratio * adv * mask).sum() / mask.sum()
+
+    # 默认 GRPO: 按每条轨迹先求均值再整组平均
+    surr = torch.minimum(ratio * adv, torch.clamp(ratio, 0.8, 1.2) * adv)
+    per_seq = (surr * mask).sum(dim=-1) / mask.sum(dim=-1).clamp_min(1.0)
+    return -per_seq.mean()
+```
+
+<strong>代码拆解</strong>：一眼盯住三处神来之笔——第 12 行 `GSPO` 先对 `log_r` 在序列维求平均再取 `exp`（等价于几何平均 $$\big(\prod r_t\big)^{1/T}$$），令长序列彻底绝缘方差爆炸；第 16 行 `CISPO` 给截断系数套上 `.detach()` 后直接乘 `new_logp`，让高熵新词即便概率涨破 `1.28` 仍能持续收到稳定方向的反传梯度；第 24 行 `DPPO` 则直接检查概率绝对差值 $$|p_{\text{new}} - p_{\text{old}}| \le 0.05$$，再也不受“十万分之一变成千分之一就是 100 倍”的比值陷阱误导。
+
+{% endhint %}
+
+{% hint style="success" %}
+**对照实验与结果实证：梯度权重实测与 DAPO / Dr.GRPO / GSPO 公开消融实验结果**
+
+首先用数值脚本直接核对图 6.2 上六个特征比率点处的精确梯度乘数，并附上 DAPO（ByteDance Seed 2025）在 Qwen2.5-32B AIME'24 上的逐步消融实测数据：
+
+```bash
+# 实验 A: 不同 r_t 下的实际梯度系数对比 (正优势 A>0):
+#   r = 0.65 (掉出下界) | GRPO=0.000 | DAPO=0.000 | CISPO=0.800 | SAPO=0.413
+#   r = 1.00 (原地起点) | GRPO=1.000 | DAPO=1.000 | CISPO=1.000 | SAPO=1.000
+#   r = 1.22 (探索新词) | GRPO=0.000 | DAPO=1.220 | CISPO=1.220 | SAPO=1.011  <- DAPO 救活探索!
+#   r = 1.80 (极端大跳) | GRPO=0.000 | DAPO=0.000 | CISPO=1.280 | SAPO=0.271  <- SAPO 柔顺退避!
+
+# 实验 B: DAPO 消融实证 (Qwen2.5-32B Base, AIME'24 pass@1 逐项累加效果):
+#   Naive GRPO 基线                 : ~30%  (很快遭遇熵坍缩与长短均摊偏置)
+#   + Overlong Shaping + Clip-Higher: ~41%  (保住低概率探索词, 熵稳健维持)
+#   + Token-Level Loss + Dyn-Sample :  50%  (仅用 DeepSeek-R1-Zero 一半训练步数超越之!)
+# Dr.GRPO 对照 (Qwen2.5-Math-7B): 去掉 /std 与序列长度除法后, 正确率持平且响应冗余长度减半!
+```
+
+{% endhint %}
+
 ## TRPO、DPPO 与 AReaL 的 Trust Region 统一视角
 
-理解强化学习算法演进有一条黄金主线——<strong>如何用低成本近似并落实“信任域（Trust Region）”约束</strong>（图 6.2）。策略梯度之所以在局部成立，前提是新旧策略足够接近，使得旧策略的状态访问分布 $$\rho^{\pi_{\text{old}}}(s)$$ 可以近似代替 $$\rho^{\pi_\theta}(s)$$，否则单调改进保证立即崩溃。
+理解强化学习算法演进有一条黄金主线——<strong>如何用低成本近似并落实“信任域（Trust Region）”约束</strong>（图 6.3）。策略梯度之所以在局部成立，前提是新旧策略足够接近，使得旧策略的状态访问分布 $$\rho^{\pi_{\text{old}}}(s)$$ 可以近似代替 $$\rho^{\pi_\theta}(s)$$，否则单调改进保证立即崩溃。
 
-![](assets/s2-02-grpo-variants-2.svg)
+![](assets/s2-02-grpo-variants-3.svg)
 
-*图 6.2　Trust Region 约束在 LLM RL 中的四阶段演进：从二阶解析约束到解耦异步信任域*
+*图 6.3　Trust Region 约束在 LLM RL 中的四阶段演进：从二阶解析约束到解耦异步信任域*
 
 1.  <strong>TRPO（Trust Region Policy Optimization）</strong>：最严谨的经典信任域形式化：
 

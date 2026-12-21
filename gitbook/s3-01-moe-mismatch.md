@@ -11,11 +11,30 @@
 
 {% endhint %}
 
+{% hint style="warning" %}
+**技术年轮：新旧概念图谱**
+
+  - <strong>[经典基石 · 1950s / 2021–2022]</strong> Importance Sampling（1950s）与稀疏混合专家架构 GShard / Switch Transformer（2021–2022）；
+
+  - <strong>[推理元年起点 · 2025.01]</strong> <strong>DeepSeek-R1 / R1-Zero</strong>（671B MoE 纯 RLVR 推理涌现与四阶段流程）；
+
+  - <strong>[MoE 训推纠偏爆发 · 2025 下半场]</strong> <strong>TIS / R3（Keep Routing）</strong>（Yao et al. 2025）、<strong>IcePop / KPop</strong>（Ring-1T 2025）与 <strong>Keep Sampling Mask</strong>；
+
+  - <strong>[最新前沿 · 2025.12–2026]</strong> <strong>DeepSeek-V3.2</strong>（$$>10\%$$ 算力投入 RL、无偏 KL、离策略负掩码与千余 Agent 环境）及 <strong>DeepSeek-V4</strong>（Rubric 自评与 Multi-Teacher OPD）。
+
+{% endhint %}
+
 很多算法工程师都经历过同一个令人崩溃的诡异夜晚：你在 7B、32B 稠密（Dense）模型上跑得好好的 GRPO 脚本，参数原封不动搬到一个 600B 稀疏混合专家模型（MoE）上，前 50 步还在稳步涨分，第 60 步突然全盘吐出一串乱码、梯度范数冲穿天际！你把 Learning Rate 调小十倍、重新检查一遍数据处理，却发现还是在毫无征兆的某一步爆掉。
 
 罪魁祸首并不是你的优化器写错了，而是推理引擎与训练引擎之间一个在 Dense 模型上只有 $$0.1\%$$ 误差的微小缝隙，在 MoE 几十层“离散挑专家”的开关上被级联放大了上万倍——这就是大模型 RL 工程史上著名的<strong>训推不一致（Train–Inference Mismatch）</strong>。本章带你拆解这个隐形炸弹，并全景梳理 DeepSeek 从 R1 到 V3.2 再到 V4 一路填坑升级的演进史。
 
 ## MoE RL 为何格外脆弱：路由分叉与分布漂移
+
+先通过图 7.1 抓住整个故障链条的核心画面：同一份隐状态 $$h_{t,l}$$，推理机（FP8）和训练机（BF16）刚一进门只差了微不足道的万分之几，可偏偏落在了离散 Top-$$K$$ 挑选专家的边界线上，随后 60 层残差流就像火车变道一样越开越远！
+
+![](assets/s3-01-moe-mismatch-1.svg)
+
+*图 7.1　MoE 训推不一致的路由分叉机理与五大缓解路径*
 
 在任何异步或训推分离的 RL 系统中，采样引擎（如 vLLM/SGLang）负责给出采样分布 $$\pi_{\text{infer}}$$ 并生成序列 $$y$$，训练引擎（如 Megatron/FSDP）随后在前向传播中重新计算同一批序列的对数概率 $$\log \pi_{\text{train}}(y_t \mid x, y_{<t})$$。理论上，当策略尚未更新时应严格满足 $$\pi_{\text{train}} = \pi_{\text{infer}}$$，重要性比率 $$\rho_t = \pi_{\text{train}}/\pi_{\text{infer}} \equiv 1$$。然而工程现实中，推理引擎与训练引擎在<strong>计算精度（FP8 vs BF16）、算子实现（FlashMLA vs FlashAttention-2/3）、张量并行切分（TP vs EP）及动态批处理尺寸（Continuous Batching vs Sequence Packing）</strong>上存在细微浮点舍入差异，从而在隐状态 $$h_t$$ 与门控 logits 上引入 $$\Delta z \sim 10^{-3}\sim 10^{-2}$$ 的微小扰动。
 
@@ -25,11 +44,7 @@ $$
 \mathcal{E}_l(h_{t,l}) = \operatorname{TopK}\!\big( \operatorname{softmax}(W_{g,l}\, h_{t,l}),\; K \big)
 $$
 
-一旦第 $$l$$ 层中第 $$K$$ 名与第 $$K+1$$ 名专家得分非常接近——比如推理引擎在 FP8 精度下算出第 8 名专家得分 $$0.1201$$、第 9 名得分 $$0.1199$$（第 8 名险胜入选），等到训练引擎用 BF16 算子重算时多了区区 $$0.0003$$ 的浮点舍入误差，第 9 名瞬间反超把第 8 名挤出局外！这就触发了<strong>路由翻转（Routing Flip）</strong>——推理阶段被送往专家 $$E_8$$ 的 token，在训练前向时却被送进了参数风马牛不相及的专家 $$E_9$$（图 7.1）。更糟糕的是，MoE 模型通常有 $$50\sim 80$$ 层，前层一次专家切换会立刻改写残差流隐状态 $$h_{t,l+1}$$，进而在后续数十层引发<strong>雪崩式级联分叉（Cascading Routing Divergence）</strong>，最终使训练引擎与推理引擎面对的实质上不再是同一个有效子网络！
-
-![](assets/s3-01-moe-mismatch-1.svg)
-
-*图 7.1　MoE 训推不一致的路由分叉机理与五大缓解路径*
+一旦第 $$l$$ 层中第 $$K$$ 名与第 $$K+1$$ 名专家得分非常接近——比如推理引擎在 FP8 精度下算出第 8 名专家得分 $$0.1201$$、第 9 名得分 $$0.1199$$（第 8 名险胜入选），等到训练引擎用 BF16 算子重算时多了区区 $$0.0003$$ 的浮点舍入误差，第 9 名瞬间反超把第 8 名挤出局外！这就触发了<strong>路由翻转（Routing Flip）</strong>——推理阶段被送往专家 $$E_8$$ 的 token，在训练前向时却被送进了参数风马牛不相及的专家 $$E_9$$。更糟糕的是，MoE 模型通常有 $$50\sim 80$$ 层，前层一次专家切换会立刻改写残差流隐状态 $$h_{t,l+1}$$，进而在后续数十层引发<strong>雪崩式级联分叉（Cascading Routing Divergence）</strong>，最终使训练引擎与推理引擎面对的实质上不再是同一个有效子网络！
 
 当训练损失试图惩罚一条由路由翻转导致的低概率 token（即 $$\hat{A} < 0$$ 且 $$\pi_{\text{train}} \ll \pi_{\text{infer}}$$，或 $$\hat{A} > 0$$ 时 $$\pi_{\text{train}}/\pi_{\text{infer}}$$ 异常飙升至 $$10^2\sim 10^4$$），重要性采样梯度或 PPO 裁剪边界外的 KL 项会产生毁灭性的方差尖峰，迅速摧毁模型语言能力。表 7.1 对比了 Dense RL 与 MoE RL 的核心机制差异。
 
@@ -169,6 +184,28 @@ def compute_moe_corrected_pg_loss(
 
     loss = -torch.minimum(pg_unclipped, pg_clipped)
     return (loss * valid_mask).sum() / valid_mask.sum().clamp_min(1.0)
+```
+
+<strong>代码逐行拆解（跟着 `mismatch_rho = 10.0` 走一遍）</strong>：第 14 行先脱离梯度算出两个引擎之间的“口吃倍数” `mismatch_rho = exp(logp_train - logp_infer)`（例如上面算例里的 $$0.400/0.040 = 10.0$$）。接着分流到三条路线：`TIS`（第 20 行）强行把倍数削成 $$\beta=2.0$$ 继续塞给梯度；`IcePop`（第 29–30 行）发现 $$10.0$$ 超出了 $$[0.5, 2.0]$$ 安全框，直接通过 `icepop_mask = 0.0` 把这个发生路由翻转的毒化 token 当场静默归零；同时第 32 行把锚点乘法基准 `r_true = mismatch_rho * r_theta` 拉回真实的 $$\pi_\theta / \pi_{\text{infer}}$$，确保优化方向完全锚定在真实采样分布上。
+
+{% endhint %}
+
+{% hint style="success" %}
+**对照实验与结果实证：真实数值过滤对照 + DeepSeek-V3.2 R3 与 Off-Policy Mask 消融实证**
+
+把含 4 个典型偏移 token（涵盖双向极端偏移 $$0.04$$ 与 $$10.0$$）的一段 MoE 轨迹喂入上述代码，对比四种防线输出；并对照 DeepSeek-V3.2（2025.12）万亿 MoE RL 的官方稳定化消融现象：
+
+```bash
+# 实验 A: 同一组 MoE 训推比值样本 rhos = [0.04, 0.98, 1.05, 10.0] 的处理结果
+#   朴素 GRPO : [1.00, 1.00, 1.00,  1.00] (完全忽视真实分布已偏移 10 倍或跌剩 1/25!)
+#   TIS(C=2)  : [0.04, 0.98, 1.05,  2.00] (仍保留了偏高 2x 的错路由 10.0 token!)
+#   MIS(C=2)  : [0.04, 0.98, 1.05,  0.00] (切掉了大头 10.0, 仍留着低尾 0.04!)
+#   IcePop    : [0.00, 0.98, 1.05,  0.00] (双向截断区间 [0.5, 2.0], 左右双边噪声同步归零!)
+
+# 实验 B: DeepSeek-V3.2 技术报告长周期 MoE RL 消融结论 (671B MoE, >10% 预训练算力投入 RL)
+#   关闭 Keep Routing + Off-Policy Mask + Unbiased KL -> 随步数与异步增强极易熵爆或坍缩
+#   启用 V3.2 四件套 (Keep Routing + Sampling Mask + Unbiased KL + Off-Policy Mask):
+#     支撑起横跨 1,800+ 环境的大型 RL 训练稳定推进, 在 AIME'25 / IMO'25 / IOI'25 夺得金牌水平!
 ```
 
 {% endhint %}

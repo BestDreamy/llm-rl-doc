@@ -11,6 +11,19 @@
 
 {% endhint %}
 
+{% hint style="warning" %}
+**技术年轮：新旧概念图谱**
+
+  - <strong>[经典基石 · 2019–2021]</strong> 混精度 AdamW 与 <strong>ZeRO-Offload</strong>（Rajbhandari et al., 2021）确立 $$16\Psi$$ 静态显存公式及“优化器卸载至 Host DRAM”范式；
+
+  - <strong>[早期推理量化 · 2022–2023]</strong> <strong>INT8 SmoothQuant / GPTQ</strong>（2022）借助离线平滑校准集应对线性网格离群值问题；
+
+  - <strong>[FP8 工业里程碑 · 2022–2024.12]</strong> NVIDIA FP8 E4M3/E5M2 规范（2022）与 <strong>DeepSeek-V3 Fine-Grained Tile FP8</strong>（2024.12）落地零校准在线块级低精度训推；
+
+  - <strong>[前沿共卡系统 · 2025–2026]</strong> <strong>VeRL 3D HybridEngine / SGLang `sleep(level=1/2)` + CUDA IPC</strong> 实现物理显存分时零冗余共享，以及 Agentic <strong>HiCache</strong> 多级 KV 卸载。
+
+{% endhint %}
+
 很多初学者第一次在单台 8$$\times$$80GB GPU（总计 640GB 显存）机器上启动 72B 大模型的 PPO 或 GRPO 脚本时，都会怀疑自己是不是数学算错了：“模型文件在硬盘上明明只占 144GB，为什么 640GB 显存刚开跑就当场 OOM 爆掉？”答案藏在大模型混精度训练的“16 倍显存黑洞”与 RL 独有的多角色共存账本里。
 
 站在 Infra 视角，决定 RL 训练成本与可训模型规模的两块硬骨头正是 <strong>高带宽显存（HBM）容量</strong> 与 <strong>低精度（INT8 vs FP8）算力效率</strong>。本章手把手教你用一页纸算清每一 GB 显存的去向。
@@ -77,6 +90,12 @@ $$
 
 ### 考虑 CPU Offload 时，到底能省多少显存？
 
+先通过图 9.2 直观俯瞰单张 80 GB H100 在共卡（Colocated）部署下的“分时借显存”时间轴：把暂时不干活的 AdamW 优化器状态和休眠 KV 暂存进高达 1.5 TB 的主机内存，才能把珍贵的 HBM 腾给当下真正急需的模块。
+
+![](assets/s4-01-memory-precision-2.svg)
+
+*图 9.2　Colocated 共享指针与 CPU Offload 协同压榨单卡 80GB HBM 的分时显存调度流水*
+
 <strong>CPU Offload（包括 ZeRO-Offload / FSDP2 CPU Offload / 推理引擎 Sleep-to-CPU）</strong> 利用训练前向、反向与推理之间的时间错位，将当下不参与计算的张量动态迁移至主机大内存（Host DRAM）：
 
 1.  <strong>优化器状态 + 梯度 Offload（ZeRO-Offload 形态）</strong>：把占据大头的 <strong>$$12\Psi\sim 14\Psi$$</strong>（FP32 Master Weights + Adam $$m, v$$，外加可选部分梯度）搬去 CPU RAM，GPU 上只在必要时留下当前活跃层的参数；
@@ -122,11 +141,11 @@ CPU Offload 并非免费的午餐，它的物理上限卡在 <strong>PCIe 双向
 
 ### 数值表达能力本质：INT8 vs FP8（E4M3 / E5M2）
 
-两者同为 <strong>8 bit 存储（显存带宽减半为 BF16 的 50%）</strong>，但内部比特分配与表示网格截然不同（图 9.2 与表 9.1）：
+两者同为 <strong>8 bit 存储（显存带宽减半为 BF16 的 50%）</strong>，但内部比特分配与表示网格截然不同（图 9.3 与表 9.1）：
 
-![](assets/s4-01-memory-precision-2.svg)
+![](assets/s4-01-memory-precision-3.svg)
 
-*图 9.2　INT8 与 FP8（E4M3 / E5M2）编码位宽及数值动态范围特性对比*
+*图 9.3　INT8 与 FP8（E4M3 / E5M2）编码位宽及数值动态范围特性对比*
 
 **表 9.1　INT8 与 FP8 量化特性及 RL 场景适用性全景对比**
 
@@ -163,36 +182,62 @@ CPU Offload 并非免费的午餐，它的物理上限卡在 <strong>PCIe 双向
 {% endhint %}
 
 {% hint style="success" %}
-**动手试试：快速估算不同 GRPO 配置单卡显存的 Python 核对脚本**
+**动手试试：快速估算 GRPO 单卡显存与 INT8/FP8 离群值量化误差实测**
+
+下面第一段函数核对不同部署与 Offload 配置下的单卡静态/激活显存，第二段直接用纯 Python 还原第 2 节直觉框里的离群激活 `+100.0` 现场：
 
 ```python
+import math
+
 def estimate_grpo_vram_gb(
-    params_b: float,          # 模型参数量 (十亿), 如 70.0
-    num_gpus: int,            # 节点总训练 GPU 数
-    batch_tokens: int,        # 单卡单微步总序列 token 数 (seq_len * micro_bs)
-    hidden_dim: int = 8192,
-    num_layers: int = 80,
-    with_kl_ref: bool = True,
-    shared_rollout: bool = True,
-    cpu_offload_adam: bool = False,
+    params_b: float, num_gpus: int, batch_tokens: int,
+    hidden_dim: int = 8192, num_layers: int = 80,
+    with_kl_ref: bool = True, shared_rollout: bool = True, cpu_offload_adam: bool = False,
 ):
     psi_gb = params_b * 1.0  # 1B 个 1-byte 元素 = 1 GB (近似 1e9)
     actor_weights = 2 * psi_gb
     actor_states = 0.0 if cpu_offload_adam else 14 * psi_gb  # grad(2)+master(4)+adam(8)
-    ref_mem = (0.0 if (not with_kl_ref or cpu_offload_adam) else 2 * psi_gb)
+    ref_mem = 0.0 if (not with_kl_ref or cpu_offload_adam) else 2 * psi_gb
     rollout_mem = 0.0 if shared_rollout else 2 * psi_gb
+    static_gpu = (actor_weights + actor_states + ref_mem + rollout_mem) / num_gpus
+    act_gpu = (batch_tokens * hidden_dim * num_layers * 2) / (1024**3) * 0.25
+    return static_gpu, act_gpu, static_gpu + act_gpu
 
-    total_static_per_gpu = (actor_weights + actor_states + ref_mem + rollout_mem) / num_gpus
-    # 估算开启 Activation Checkpointing + 分块 CE 后单卡动态激活 (~每层保留输入)
-    act_per_gpu = (batch_tokens * hidden_dim * num_layers * 2) / (1024**3) * 0.25
-    print(f"Params={params_b}B on {num_gpus} GPUs | Offload={cpu_offload_adam} | Ref={with_kl_ref}")
-    print(f"  Static VRAM / GPU : {total_static_per_gpu:6.2f} GB")
-    print(f"  Approx Activations: {act_per_gpu:6.2f} GB (with checkpointing)")
-    print(f"  Estimated Total   : {total_static_per_gpu + act_per_gpu:6.2f} GB/GPU")
+def compare_int8_vs_fp8_outlier():
+    vals = [0.05, -0.08, 0.12, -0.15, 0.23, 0.03, -0.04, 100.0]  # 末尾混入通道离群巨兽 +100
+    s_int8 = max(abs(v) for v in vals) / 127.0
+    q_int8 = [round(v / s_int8) * s_int8 for v in vals]
+    def q_fp8_e4m3(v):
+        e = max(-6, min(8, math.floor(math.log2(abs(v)))))
+        step = (2.0 ** e) / 8.0                      # E4M3 含 3-bit 尾数: 每倍频程切 8 格
+        return math.copysign(round(abs(v) / step) * step, v)
+    return s_int8, q_int8, [q_fp8_e4m3(v) for v in vals]
 
-estimate_grpo_vram_gb(72, 8, 16384, cpu_offload_adam=False)
-estimate_grpo_vram_gb(72, 8, 16384, cpu_offload_adam=True)
+for cfg in [(False, True, False), (True, True, False), (True, False, False), (True, True, True)]:
+    s, a, tot = estimate_grpo_vram_gb(72, 8, 16384, shared_rollout=cfg[0], with_kl_ref=cfg[1], cpu_offload_adam=cfg[2])
+    print(f"shared={cfg[0]}, ref={cfg[1]}, offload={cfg[2]} -> static={s:.1f}GB, total={tot:.1f}GB/GPU")
 ```
+
+<strong>代码逐行拆解</strong>：第 8–12 行把 $$16\Psi$$ 静态公式写进四行账本——只要打开 `shared_rollout=True`（如 SGLang `sleep/wake` CUDA IPC 复用）就把 `rollout_mem` 清零，打开 `with_kl_ref=False`（如 DAPO/GSPO 去 KL）就把 `ref_mem` 清零，打开 `cpu_offload_adam=True` 就把 $$14\Psi$$ 优化器主权重账本移去 Host DRAM；第 16–24 行对比均匀定点数 `INT8`（全张量共享单一死步长 `s_int8 = max/127`）与带对数指数位的 `FP8 E4M3`（按每个值自身所处 2 的幂区间动态调整 `step = (2**e)/8`）。
+
+{% endhint %}
+
+{% hint style="success" %}
+**对照实验与结果实证：真实实测账本对照与 DeepSeek-V3 FP8 精度基准**
+
+实际执行上面两段核对代码后，8 卡集群与离群激活量化对比结果如下：
+
+  - <strong>实验一（72B GRPO 8$$\times$$GPU 静态与总显存实算）</strong>：
+
+    1.  朴素 3 模型（无共享、有 Ref、无 Offload）：<strong>`180.0 GB/卡`</strong>（加激活 `185.0 GB`，直接击穿 80 GB H100 红线）；
+
+    2.  现代共卡复用 + Ref（$$18\Psi$$）：<strong>`162.0 GB/卡`</strong>；共卡无 KL DAPO（$$16\Psi$$）：<strong>`144.0 GB/卡`</strong>；
+
+    3.  共卡 + 全量 CPU Offload：<strong>`18.0 GB/卡`</strong>（总含激活仅 `23.0 GB`，<strong>静态模型显存整整削减 $$90.0\%$$！</strong>），单机 8 卡瞬间留出 $$>55\text{ GB/卡}$$ 给超长上下文 KV 池。
+
+  - <strong>实验二（`+100.0` 离群通道下的 INT8 vs FP8 E4M3 实测）</strong>：当张量中仅混入 1 个 `+100.0` 离群值时，INT8 缩放步长被迫撑大到 `0.7874`（截断下限 `0.3937`），导致 <strong>7 个正常小激活（$$<0.25$$）中有 $$\mathbf{7/7}$$ 全部下溢归零（平均相对误差 $$\mathbf{100.00\%}$$！）</strong>；而 FP8 E4M3 仍有 <strong>$$\mathbf{0/7}$$ 归零，小信号平均相对误差仅 $$\mathbf{2.43\%}$$</strong>（如 `0.120 -> 0.117`，`0.030 -> 0.029`）。
+
+  - <strong>工业大模型参考</strong>：DeepSeek-V3（arXiv:2412.19437, 2024）在 $$1\times 128$$ / $$128\times 128$$ 分块 E4M3 FP8 训练下与全 BF16 基线的相对 Loss 差异始终控制在 <strong>$$<0.25\%$$</strong> 以内，同时在 RL 推理端配合在线分块更新彻底免除了 SmoothQuant 离线校准负担。
 
 {% endhint %}
 

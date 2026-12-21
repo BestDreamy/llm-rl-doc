@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="220" viewBox="0 0 820 220">
+<defs><marker id="arr" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#374151"/></marker></defs>
+<title>Rollout Black-Box Trajectory</title>
+<rect width="820" height="220" fill="#ffffff" rx="6"/>
+<text x="410" y="26" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="13.5" font-weight="700" fill="#111827">RL 中的 Rollout (轨迹采样) 全貌：不止吐文字，还要封存黑匣子状态供反传</text>
+<rect x="25" y="62" width="165" height="118" rx="8" fill="#f3f4f6" stroke="#4b5563" stroke-width="1.6"/>
+<text x="107.5" y="115.0" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="12" font-weight="700" fill="#111827">1 条题目 x</text>
+<text x="107.5" y="133.0" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="12" font-weight="400" fill="#111827">("17*24=?")</text>
+<rect x="235" y="62" width="235" height="118" rx="8" fill="#eef4ff" stroke="#2563eb" stroke-width="1.6"/>
+<text x="352.5" y="106.0" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="12" font-weight="700" fill="#111827">推理引擎并行采样 (G=4)</text>
+<text x="352.5" y="124.0" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="12" font-weight="400" fill="#111827">vLLM / SGLang (temp=1.0)</text>
+<text x="352.5" y="142.0" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="12" font-weight="400" fill="#111827">逐词按概率掷骰子探索</text>
+<rect x="515" y="52" width="280" height="138" rx="8" fill="#ecfdf5" stroke="#16a34a" stroke-width="1.6"/>
+<text x="529" y="88.8" text-anchor="start" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="700" fill="#1f2937">黑匣子打包存入 Rollout Buffer：</text>
+<text x="529" y="106.2" text-anchor="start" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="400" fill="#1f2937">1. 完整 Token IDs (y_1..y_T)</text>
+<text x="529" y="123.8" text-anchor="start" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="400" fill="#1f2937">2. 生成时旧概率 old_logp</text>
+<text x="529" y="141.2" text-anchor="start" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="400" fill="#1f2937">3. 角色掩码 loss_mask</text>
+<text x="529" y="158.8" text-anchor="start" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="400" fill="#1f2937">4. 裁判返回的终局奖励 R_i</text>
+<line x1="190" y1="121" x2="235" y2="121" stroke="#374151" stroke-width="1.8" marker-end="url(#arr)"/>
+<line x1="470" y1="121" x2="515" y2="121" stroke="#374151" stroke-width="1.8" marker-end="url(#arr)"/>
+</svg>

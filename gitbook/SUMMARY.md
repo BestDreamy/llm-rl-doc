@@ -4,7 +4,7 @@
 
 ## 直观入门、数学基础与强化学习基石
 
-* [从“背课本”到“做题开窍”：大模型强化学习全景直觉](s0-00-intro-rl-intuition.md)
+* [从 SFT 到 Agentic RL：大模型训练概念与闭环全景](s0-00-intro-rl-intuition.md)
 * [信息论、蒙特卡洛与策略梯度基石](s0-01-math-pg.md)
 * [Reward 体系设计与探索机制](s0-02-reward-exploration.md)
 

@@ -10,6 +10,7 @@
 
 全书共 **7 个阶段、15 章 + 1 篇术语表附录**，以**零门槛全景直觉 + 算例解码公式 + 19 道核心算法问题与 16 道核心 Infra 问题**深度穿插于各章理论推导、工程配置剖析与章末「思考与追问」中：
 
+- **以图带路 $\to$ Show Your Code $\to$ 对照实证**：每章开篇配有**技术年轮（明确每项技术的提出年份与经典/演进/前沿分层）**，核心机制坚持**图解先行**，紧随可运行 PyTorch/Python 示例代码与逐行拆解，并附**对照实验与消融实证结果**，帮助初学者像亲手做过实验一样建立牢固记忆点。
 - **算法—系统协同视角（Co-design）**：不孤立讲公式，而是阐明每一个算法演进（如 Clip-Higher、GSPO 序列级比率、CISPO 保留高熵探索 token、Keep Routing、DPPO 散度约束、AReaL 解耦锚点）背后对应的显存约束、MoE 路由漂移、Batch Invariance 与长尾异步调度诱因。
 - **LLM RL 与 Agentic RL 显式对照**：全书在关键机制处设置「Agentic RL 场景差异」专题对照与延伸追问，系统对比单轮推理（Math / Code RLVR）与多轮长程交互（Tool-use / Sandbox / TITO / 环境反馈）在 Reward 设计、信用分配、KV Cache 前缀复用、Partial Rollout 与 Staleness 控制上的本质区别。
 - **可延伸追问体系**：每章末尾设置「思考题与追问」及「参考答案、Agentic 对比与追问延伸」，覆盖原题深度剖析与 2–3 层常见面试追问树。
@@ -18,7 +19,7 @@
 
 | 阶段 | 主题 | 核心内容 | 建议时长 |
 | :--- | :--- | :--- | :--- |
-| 0. 直观入门与数学基石 | 全景直觉与数学地基 | 四阶段演进与手算 GRPO、KL/CE/MLE、IS/RS/MC、Actor-Critic、Reward 设计与探索 | 2–3 周 |
+| 0. 直观入门与数学基石 | 全景直觉与数学地基 | 五阶段演进(SFT/RLHF/Rollout/Agentic RL)、技术年轮、KL/CE/MLE、IS/RS/MC、Actor-Critic、Reward 设计与探索 | 2–3 周 |
 | 1. 偏好对齐与蒸馏 | DPO 与 OPD | DPO 隐式奖励与 Reward Hacking、On-Policy Distillation 原理与应用 | 1 周 |
 | 2. 策略优化算法族 ★ | PPO、GRPO 与后继演进 | PPO Clip/GAE、GRPO/Dr.GRPO/DAPO/GSPO/CISPO/SAPO/DPPO/MaxRL/SimKO、Trust Region | 2–3 周 |
 | 3. MoE RL 与推理边界 | 训推一致与能力 Scaling | R3/TIS/MIS/IcePop、DeepSeek R1$\to$V3.2/V4、推理涌现阶段、ProRL 边界拓展 | 2 周 |
@@ -30,7 +31,7 @@
 <summary><strong>展开查看完整章节目录（15 章 + 附录）</strong></summary>
 
 - **Part 0：直观入门、数学基础与强化学习基石**
-  - 第 1 章：[从“背课本”到“做题开窍”：大模型强化学习全景直觉](gitbook/s0-00-intro-rl-intuition.md)
+  - 第 1 章：[从 SFT 到 Agentic RL：大模型训练概念与闭环全景](gitbook/s0-00-intro-rl-intuition.md)
   - 第 2 章：[信息论、蒙特卡洛与策略梯度基石](gitbook/s0-01-math-pg.md)
   - 第 3 章：[Reward 体系设计与探索机制](gitbook/s0-02-reward-exploration.md)
 - **Part 1：偏好对齐与在线蒸馏**

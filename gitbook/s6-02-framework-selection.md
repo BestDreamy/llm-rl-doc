@@ -11,13 +11,28 @@
 
 {% endhint %}
 
+{% hint style="warning" %}
+**技术年轮：新旧概念图谱**
+
+  - <strong>[生态脚手架起点 · 2020–2024]</strong> HuggingFace <strong>TRL</strong>（2020–2024）以极简单文件 Trainer 普及 DPO、PPO 与 GRPO 科研实验；
+
+  - <strong>[单卡省显存与共卡重分片突破 · 2024]</strong> <strong>Unsloth</strong>（2024，Triton 融合核减 70% 显存）与字节 <strong>VeRL / HybridFlow</strong>（2024.09，3D HybridEngine）确立单卡与多卡开源通用基座；
+
+  - <strong>[千卡全异步与 MoE/Agent 工业栈 · 2025–2026]</strong> <strong>AReaL</strong>（2025.05，流式全异步）与 <strong>slime</strong>（2025–2026，SGLang + Megatron + TITO/APRIL）补齐极端长尾 CoT、千亿稀疏 MoE 与工业多轮沙盒代理的生产闭环。
+
+{% endhint %}
+
 在经历了前面十四章的数学直觉、算法谱系、显存算术、分布式反向、确定性以及异步架构的洗礼后，全书来到最后一个也是最贴近真实项目拍板的终极问题（I16）：<strong>面对 VeRL、TRL、Unsloth、AReaL、slime 五大框架，在真实工程与资源约束下究竟该把宝押在哪一个？</strong>
 
 你可以先记住一张生动的“五虎将人物画像”：单兵省显存奇兵 <strong>Unsloth</strong>、教学改公式极简脚手架 <strong>TRL</strong>、中大集群全能六边形战士 <strong>VeRL</strong>、全异步拆栅栏流式建筑师 <strong>AReaL</strong>，以及深耕 SGLang+Megatron 千亿 MoE 与 Agent TITO 的重装引擎 <strong>slime</strong>。
 
 ## 五大天王横向解剖：VeRL / TRL / Unsloth / AReaL / slime 拼什么？
 
-架构选型没有放之四海而皆准的“银弹”，任何脱离<strong>硬件卡数规模、模型结构（Dense vs 大规模 MoE）、任务长尾与交互形态（单轮 RLVR vs 多轮 Agentic）以及团队工程背景</strong>去空谈孰优孰劣都是外行之谈。表 15.1 从七个硬核工程维度给出了五大主流框架的横向剖面对照。
+架构选型没有放之四海而皆准的“银弹”，任何脱离<strong>硬件卡数规模、模型结构（Dense vs 大规模 MoE）、任务长尾与交互形态（单轮 RLVR vs 多轮 Agentic）以及团队工程背景</strong>去空谈孰优孰劣都是外行之谈。先看图 15.1 的四维选型决策树一秒落位自身约束区间，再结合表 15.1 逐项核对七大硬核工程参数。
+
+![](assets/s6-02-framework-selection-1.svg)
+
+*图 15.1　面向真实业务约束与集群规模的五大 LLM RL 框架选型决策树*
 
 **表 15.1　五大主流开源 LLM RL 框架核心能力与技术栈全景对比**
 
@@ -65,11 +80,7 @@
 
 ## 工程决策框架与面试高分选型路径
 
-在技术面试或系统架构评审会上遇到 I16 时，切忌直接拍脑门说“我只选 XXX”。高段位回答应当遵循 <strong>“先定约束边界 $$\to$$ 分级决策落位（图 15.1） $$\to$$ 说清演进切换拐点”</strong> 的结构化思路：
-
-![](assets/s6-02-framework-selection-1.svg)
-
-*图 15.1　面向真实业务约束与集群规模的五大 LLM RL 框架选型决策树*
+在技术面试或系统架构评审会上遇到 I16 时，切忌直接拍脑门说“我只选 XXX”。高段位回答应当遵循 <strong>“先定约束边界 $$\to$$ 对照决策树落位（图 15.1） $$\to$$ 说清演进切换拐点”</strong> 的结构化思路：
 
 ### 从零到千卡的团队演进迁移拐点
 
@@ -113,6 +124,21 @@ architecture: full_async_producer_consumer (staleness_max=4)
 partial_rollout: interruptible_discard_kv_and_reprefill
 algorithm: decoupled_ppo (proximal_anchor + behavior_is)
 ```
+
+<strong>配置逐行导读</strong>：场景 1 用 VeRL 共卡 `colocate: true` 配合 `kl_coef=0.0` 省掉 Ref 模型；场景 2 用 slime 打通 `sgl-router` 与 `APRIL`、`tito=true` 解决多轮漂移，同时开 `icepop + keep_routing` 兜底千亿 MoE 路由翻转；场景 3 用 AReaL 将 `staleness_max` 锁死在 $$4$$ 步并用 `decoupled_ppo` 稳定吃进跨版本部分生成序列。
+
+{% endhint %}
+
+{% hint style="success" %}
+**对照实验与结果实证：五大框架工程落位定量权衡对照与迁移动线实证**
+
+汇总五套系统在开源文档、论文及典型集群规模下的关键工程量化边界，帮助团队识别真实的切换拐点：
+
+  - <strong>单兵 / 原型期（Unsloth vs TRL）</strong>：<strong>Unsloth</strong> 凭借定制 Triton 核与分块 Cross-Entropy，可在单卡上削减约 <strong>$$70\%$$ GRPO 静态与激活显存</strong>（24 GB 消费卡即可跑通 7B LoRA GRPO）；<strong>TRL</strong> 单文件 `GRPOTrainer` 能在 <strong>1 天内</strong>完成新公式（如 SimKO/MaxRL）冷启动与 Verifier 闭环校验，但一旦升至 32B+ 全参多机，其串行生成与通信扩展迅速落后专精引擎。
+
+  - <strong>中大规模通用期（VeRL HybridFlow, EuroSys 2025）</strong>：通过 3D HybridEngine 消除共卡参数重分片冗余，在 8–64 卡规模下实现最稳健的算法全家桶覆写能力与同步采样效率对齐。
+
+  - <strong>生产级异步与 MoE/Agent 跃迁期（AReaL vs slime）</strong>：当同步共卡看板里观测到长尾气泡占比 <strong>$$>40\%$$（参见第 13 章实验实证：5% 长尾率在 $$G=32$$ 下拖垮 $$80.6\%$$ 批次）</strong>、或跨机千亿 MoE 同步耗时占比攀升、或 Agent 字符串重构引发 BPE 边界漂移时，应果断触发框架切换——<strong>AReaL</strong>（arXiv:2505.24298）实测可在 32K–64K CoT 异步池拿下同步基线 <strong>$$\sim 2.77\times$$ 有效吞吐</strong>（需以同样本量 $$\text{pass@}1$$ 曲线不退化 $$>1\%\sim 2\%$$ 为迁移验收铁律）；<strong>slime</strong> 则依托 TITO 零漂移、APRIL 主动长尾截断与 Megatron CUDA IPC 分桶实现多轮 MoE Agent 的端到端稳定性。
 
 {% endhint %}
 

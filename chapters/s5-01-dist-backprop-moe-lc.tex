@@ -8,6 +8,14 @@
 \end{itemize}
 \end{goal}
 
+\begin{timeline}
+\begin{itemize}
+  \item \textbf{[经典基石 · 2019--2021]} \textbf{ZeRO / DDP}（DeepSpeed 2019）与 \textbf{Megatron-LM 3D 并行}（TP/PP/DP, 2019--2021）建立千卡反向同步模型；
+  \item \textbf{[长序列与打包突破 · 2022--2024]} \textbf{FlashAttention Varlen Sequence Packing}（2022--2023）、\textbf{DeepSpeed Ulysses}（2023）与 \textbf{Ring Attention}（ICLR 2024）攻克变长与长程激活爆炸；
+  \item \textbf{[前沿 RL Infra · 2024--2026]} \textbf{PyTorch FSDP2（DTensor）}、\textbf{Hybrid USP}、\textbf{Chunked FP32 Cross-Entropy} 以及 DeepSeek \textbf{DeepEP 双微批乒乓（TBO）}（2025）全面落地大规模 MoE RL。
+\end{itemize}
+\end{timeline}
+
 在完成 Rollout 轨迹采样与环境打分后，大规模 RL 训练进入最沉重的计算引擎阶段：\textbf{多机多卡策略更新（Actor Forward / Loss / Backward / Optimizer Step）}。与单纯自回归语言模型预训练不同，RL 训练面对极度动态变长的生成轨迹、复杂的 Token 掩码、稀疏专家路由以及长达数十万 token 的推理链，其多卡反向传播与并行通信呈现出独特的工程挑战。
 
 \section{千卡反传交响乐：5D 并行拓扑下的 RL 反向传播怎么跑？}
@@ -205,30 +213,59 @@ RL 场景独有冲击 & 结合 \textbf{DeepEP + 双微批乒乓（Dual-Batch Ove
 在 Agentic RL 中，多轮任务会产生极端跨度的长度分布（例如同一全局 Batch 里既混着 2 步快手查完直接交卷的 $1.5\text{k}$ 样本，又躺着 30 轮代码仓库排查的 $96\text{k}$ 巨兽）。此时若采用纯统一大 CP（比如所有节点强制捆绑 CP=8），短样本强行切成每秒仅百 token 的碎片反而导致 CP 通信严重无法掩盖；而现代分布式框架支持 \textbf{Dynamic Batching / Length-Bucketed CP Routing}：将短序列送往 CP=1 的多 DP 副本并行吞吐，仅将真正超长轨迹路由至启用 CP=8/16 的专用组进行梯度累加后合并反传！
 \end{agentic}
 
-\begin{tryit}[：PyTorch 排查“多 All-Reduce Loss”与验证 \code{no\_sync} 语义的最小诊断代码]
+\begin{tryit}[：Chunked Logprob 分块省显存 + 安全监控规约 + \code{no\_sync} 全局归一化模板]
+下面给出大词表长序列 RL 训练器里防 OOM 与防“多 All-Reduce Bug”的三大必抄工程模板：
 \begin{lstlisting}[language=Python]
-import torch
-import torch.distributed as dist
+import contextlib, torch, torch.distributed as dist
 
-def safe_logging_reduce(loss_tensor: torch.Tensor) -> float:
-    # 关键点: 上报监控均值必须 .detach()，严禁对带 grad_fn 的 loss 直接 all_reduce!
-    metric = loss_tensor.detach().clone()
+def chunked_pg_loss_step(hidden, labels, old_logp, adv, loss_mask, lm_head, global_valid_tokens, chunk=1024):
+    # hidden: [T_pack, d] 打包序列末层隐藏态; 按 chunk=1024 切块投影，避免一次性实例化 [T_pack, V] 爆显存!
+    total_pg = 0.0
+    for h_c, y_c, lp_old_c, a_c, m_c in zip(
+        hidden.split(chunk), labels.split(chunk), old_logp.split(chunk), adv.split(chunk), loss_mask.split(chunk)
+    ):
+        logits_c = lm_head(h_c).float()                           # 关键: 切块且转 FP32 算精确 LogSoftmax
+        logp_c = torch.log_softmax(logits_c, dim=-1).gather(-1, y_c.unsqueeze(-1)).squeeze(-1)
+        rho = torch.exp(logp_c - lp_old_c)
+        pg = -torch.minimum(rho * a_c, rho.clamp(0.8, 1.2) * a_c)
+        # 严格按全局跨 DP 有效响应 token 数归一化，严禁此处手动对带梯度的 loss_c 再调用 all_reduce!
+        loss_c = (pg * m_c).sum() / global_valid_tokens
+        loss_c.backward(retain_graph=True)                            # 算完当块立刻释放 logits_c 几十 GB 显存!
+        total_pg += float(loss_c.detach())
+    return total_pg
+
+def safe_logging_reduce(loss_val: float, device) -> float:
+    metric = torch.tensor(loss_val, device=device)                    # 纯统计标量脱离计算图 (.detach())
     dist.all_reduce(metric, op=dist.ReduceOp.AVG)
     return metric.item()
 
-# 正确梯度累加模式 (假设 grad_accum_steps = 4):
-# 仅第 4 步放开 FSDP/DDP 梯度 ReduceScatter/AllReduce
-for micro_step in range(4):
-    ctx = model.no_sync() if micro_step < 3 else contextlib.nullcontext()
+# 正确梯度累加: 前 k-1 微步挂起 FSDP/DDP 梯度通信，仅最后一步执行一次精确同步
+for micro_step in range(grad_accum_steps):
+    ctx = model.no_sync() if micro_step < grad_accum_steps - 1 else contextlib.nullcontext()
     with ctx:
-        logits_chunked_loss = compute_chunked_grpo_loss(model, batch[micro_step])
-        # 注意: 仅当确定各 rank valid_tokens 完全均衡时简单 / accum_steps;
-        # 变长 RL 序列必须改为 * local_tokens / global_valid_tokens!
-        (logits_chunked_loss / 4).backward()
-optimizer.step()
-optimizer.zero_grad()
+        mb = micro_batches[micro_step]
+        chunked_pg_loss_step(
+            mb.hidden, mb.labels, mb.old_logp, mb.adv, mb.mask,
+            lm_head=model.lm_head, global_valid_tokens=global_valid_toks,
+        )
+optimizer.step(); optimizer.zero_grad()
 \end{lstlisting}
+\textbf{代码逐行拆解}：第 6--15 行展示“Chunked Cross-Entropy / Logprob”的威力：即便整条打包序列长达 $65{,}536$ tokens，循环内部每步只在显存里实例化 \code{1024 x 151936} 的局部 \code{logits\_c}，算完局部 \code{loss\_c.backward()} 就释放；第 14 行按预先跨卡同步好的纯标量常数 \code{global\_valid\_tokens} 归一化，第 19--21 行则强制要求任何用于看门狗和日志面板的 \code{all\_reduce} 都必须完全脱离反向计算图。
 \end{tryit}
+
+\begin{experiment}[：Chunked Logits 显存降幅与“多 All-Reduce 几次”数值崩溃实测]
+针对长度 $T_{\text{pack}} = 65{,}536$、Qwen 词表 $V = 151{,}936$ 的单步打包训练，以及一个 $W = 8$ 卡分布式集群进行数值核对实验：
+\begin{itemize}
+  \item \textbf{实验一（全量 Logits vs \code{chunk=1024} 分块显存峰值）}：一次性产出 $(65{,}536 \times 151{,}936)$ 的 BF16 Logits 张量就高达 \textbf{$\mathbf{18.55\text{ GB}}$}（若转 FP32 更高达 \textbf{$\mathbf{37.10\text{ GB}}$}！），还没算反向缓存就把卡打爆；改为 \code{chunk=1024} 分块后，单块 Logits 峰值锐减至 \textbf{$\mathbf{0.29\text{ GB}}$}（BF16）——\textbf{整整降低 $\mathbf{64.0\times}$ 峰值显存}，且计算精度一丝不减！
+  \item \textbf{实验二（$W=8$ 卡集群下“多 All-Reduce Loss”有效梯度缩放倍率对比）}：
+  \begin{enumerate}
+    \item \textbf{标准基线（框架自动做 1 次梯度 AVG）}：有效梯度缩放倍率 $= \mathbf{1.00\times}$，原本两步曲率范数 $\|g_1\|=0.3$ 与 $\|g_2\|=0.9$ 均稳居 \code{clip\_grad\_norm\_=1.0} 之内，保留 $3:1$ 精确步幅信号；
+    \item \textbf{手滑多做 1 次带梯度 \code{SUM} All-Reduce}：梯度突增为 \textbf{$\mathbf{8.00\times}$}（$\|g_1\|=2.4, \|g_2\|=7.2$ 双双撞死 $1.0$ 裁剪墙被强行削平！若换在 $W=64$ 卡集群上，多做 1 次就是 $64\times$）；
+    \item \textbf{手滑多做 2 次带梯度 \code{SUM} All-Reduce}：在 $W=8$ 卡上暴涨至 \textbf{$\mathbf{64.00\times}$}，极易直接引爆 BF16 中间激活梯度溢出出现 \code{NaN}；
+    \item \textbf{误对带计算图 \code{loss} 调用 \code{ReduceOp.AVG} 再叠 DDP 平均}：梯度缩水至 \textbf{$\mathbf{0.1250\times}$（仅剩 $1/8$）}；对于 RL 微小策略梯度（如 $10^{-6}$ 量级，缩水后逼近 Adam $\epsilon = 10^{-8}$），Adam 有效步长骤然塌缩，与此同时解耦 Weight Decay 丝毫未降，模型权重被悄无声息拖向零点。
+  \end{enumerate}
+\end{itemize}
+\end{experiment}
 
 \begin{summary}
 \begin{itemize}

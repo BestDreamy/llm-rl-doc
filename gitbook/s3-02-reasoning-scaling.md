@@ -11,6 +11,17 @@
 
 {% endhint %}
 
+{% hint style="warning" %}
+**技术年轮：新旧概念图谱**
+
+  - <strong>[经典基座演进 · 2020–2022]</strong> GPT-3 预训练先验（2020）、Instruction SFT（2021–2022）与思维链 CoT（Wei et al., 2022）；
+
+  - <strong>[长思考涌现 · 2024–2025.01]</strong> 数学/代码 Mid-training 退火（Qwen2.5 / DeepSeek-V3, 2024）与 <strong>DeepSeek-R1-Zero</strong> 验证 RL 涌现自省；
+
+  - <strong>[边界激辩与长程突破 · 2025.04–2026]</strong> <strong>Yue et al.</strong> 提出 $$\text{pass@}k$$ 锐化质疑（2025.04）；<strong>NVIDIA ProRL / ProRL v2</strong>（2025.05–08）用上千步 KL Reset 证伪“RL 不能拓宽边界”，与多轮 Agentic Horizon Scaling 成为 2025–2026 前沿共识。
+
+{% endhint %}
+
 在经历了 PPO/GRPO 配方普及与 MoE 训推对齐后，研究者面对一个更加本质的哲学与科学拷问：<strong>推理能力究竟是在后训练 RL 中“横空出世”的，还是早已蛰伏于预训练底座之中？当我们持续把 RL 训上千步甚至上万步时，模型到底是在提高“第一枪命中率（$$\text{pass@}1$$）”，还是真能解锁底座即使采样一万次也绝对解不出的全新难题（$$\text{pass@}k$$ 边界突破）？</strong>
 
 ## 追本溯源：推理能力到底是在哪个训练阶段诞生的？
@@ -156,6 +167,29 @@ class ProRLReferenceManager:
             return True
         return False
 ```
+
+<strong>代码逐行拆解</strong>：第 7–10 行是“步数或 KL 熔断看门狗”——一旦模型偏离旧参考起点太远（`mean_kl > 0.08`）或连续走满 800 步，触发重置；第 12–14 行把最新的 `actor` 参数拷进 `ref_model` 并冻结梯度（把橡皮筋锚点拔下来钉到当前山腰位置）；第 16 行调用 `optimizer.state.clear()` 清空 Adam 过去几百步攒下的老动量（否则之前“贴着老起点走”的历史惯性还会继续拽着参数不肯探索新山头）。
+
+{% endhint %}
+
+{% hint style="success" %}
+**对照实验与结果实证：Yue et al. (2025.04) vs NVIDIA ProRL / ProRL v2 (2025.05–08) 边界对比实证**
+
+把两篇标杆研究放在同一个坐标尺度下对比，能一眼看清“短周期单域 RL”与“长周期多域解耦 ProRL”为什么得出截然不同的 $$\text{pass@}k$$ 边界结论：
+
+```bash
+# 实验 A (Yue et al., 2025 — 常规短周期单域 RLVR on MATH / AIME / LiveCodeBench):
+#   Qwen2.5-Base vs GRPO-RLVR (数百步, 固定 KL 锚点, 对称 Clip=0.2):
+#     pass@1  : RLVR 大幅领先 Base (概率质量高度集中到主路径)
+#     pass@256: Base 反超常规 RLVR! (低熵坍缩压缩了长尾分支, 未突破大 k 上限)
+
+# 实验 B (NVIDIA ProRL / ProRL v2, 2025 — 3,000+ 步 KL Reset + 多域 Task Mixing, Nemotron-Research-Reasoning-Qwen-1.5B):
+#   在 5 类推理与 Reasoning Gym 基准上评估 pass@1 与 pass@128:
+#     不仅 pass@1 大幅领先同基座短 RL 模型, 在多项推理难题与代码任务上 pass@128 同样严格超越 Base!
+#     甚至在 Base 采样 k=256 次仍 0% 命中的高阶组合新题上, ProRL v2 依然打出了稳定正成功率!
+```
+
+<strong>实验结论</strong>：能力边界是否扩大，直接取决于“是否用 Reference Reset 解除橡皮筋死锁”以及“是否通过异构任务混训放大原子子技能的组合概率”。
 
 {% endhint %}
 

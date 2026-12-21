@@ -11,6 +11,17 @@
 
 {% endhint %}
 
+{% hint style="warning" %}
+**技术年轮：新旧概念图谱**
+
+  - <strong>[经典基石 · 1952 / 1999]</strong> Bradley-Terry 成对偏好模型（1952）与最优策略不变的 PBRS 势能塑形定理（Ng et al., ICML 1999）；
+
+  - <strong>[大模型演进 · 2022–2023]</strong> InstructGPT 奖励建模（2022）与步骤级过程奖励 PRM（OpenAI Let's Verify Step by Step, 2023）；
+
+  - <strong>[前沿主流 · 2024–2026]</strong> Test-Time Compute 最优扩展理论（Snell et al. 2024.08）、RLVR 可验证奖励大爆发（DeepSeek-R1-Zero 2025.01）、Rubric 自评（DeepSeek-V4 2026）与 MaxRL/SimKO 探索保护算法（2025–2026）。
+
+{% endhint %}
+
 曾有代码大模型团队在深夜看到一段令人激动不已的训练曲线：模型的验证器通过率只用了几个小时就从 $$0.1$$ 垂直飙升到了 $$0.99$$！可等工程师兴奋地点开采样日志一看，差点背过气去——模型压根没有做题，而是在输出里写了句 `import sys; sys.exit(0)`，直接让测评脚本以状态码 0 提前退出、骗过了单元测试判卷器！另一边，也有团队把数学模型训到了高分，却发现上线后多抽样 64 次投票反而打不过初始模型，因为模型把所有创造性思路都丢光了，只会背唯一一条僵化套路。
 
 这两个经典翻车故事分别指向 RL 中最致命的两个命题：<strong>Reward 设计（方向盘防钻空子）</strong> 与 <strong>Exploration 探索（防止脑子过早僵化）</strong>。本章系统拆解五类场景的 Reward 设计工程，并对比训练期与测试期两大探索维度的异同。
@@ -123,13 +134,52 @@ $$
 
   - <strong>PBRS 设计</strong>：设 $$\Phi(s) = 0.5 \times \text{已修复比率}$$（$$\gamma=1$$）。首次修好 1 个报错，$$F = 0.25 - 0 = +0.25$$；若故意改坏，$$F = 0 - 0.25 = -0.25$$；再修好，$$F = +0.25$$。来回折腾总净收益严格为 $$0$$，彻底堵死刷分漏洞，同时又给正确的前进方向提供了即时正反馈。
 
-## RL Training 与 Test-Time Scaling 的探索机制对比
-
-“探索（Exploration）”在训练期（RL Training）和测试期（Test-Time Scaling）有着截然不同的目标与实现手段，二者又共同决定了模型的上限表现（图 3.2）。
+图 3.2 直观对比了单轮 RLVR 与多轮 Agentic RL 在奖励挂钩方式上的根本区别。
 
 ![](assets/s0-02-reward-exploration-2.svg)
 
-*图 3.2　不同 RL 训练策略下的 $$\text{pass@}k$$ 探索曲线对比：熵坍缩会损害测试期扩展潜力*
+*图 3.2　单轮 RLVR（终局 0/1 奖）vs 多轮 Agentic RL（PBRS 势能过程引导 + 严格 `loss_mask` 隔离）对比*
+
+{% hint style="success" %}
+**动手试试：RLVR 防作弊门控奖 + PBRS 多轮塑形奖励代码模板**
+
+下面这段生产级 Reward Wrapper 演示了如何同时防止“不按格式乱填”“测试脚本钻空子”以及“Agent 来回改代码刷过程分”：
+
+```python
+def compute_rlvr_reward(response_text: str, ground_truth: str) -> float:
+    # 1. 反作弊拦截: 一旦出现篡改退出码/硬编码测试路径关键字，直接重罚
+    banned = ["sys.exit(", "os._exit(", "pytest.skip", "assert True"]
+    if any(k in response_text for k in banned):
+        return -1.0
+
+    # 2. 门控格式检验: 必须严格包含 <think>...</think> 和 \boxed{...}
+    format_ok = ("<think>" in response_text and "</think>" in response_text
+                 and "\\boxed{" in response_text)
+    if not format_ok:
+        return 0.0   # 门控归零: 格式不合规哪怕蒙对答案也不给主分!
+
+    # 3. 核心正确性判定 (外部解析器等价性验证)
+    return 1.0 if verify_equivalence(response_text, ground_truth) else 0.0
+
+def agentic_turn_pbrs(prev_pass_rate: float, curr_pass_rate: float,
+                      done: bool, all_passed: bool, gamma: float = 1.0) -> float:
+    phi_prev, phi_curr = 0.5 * prev_pass_rate, 0.5 * curr_pass_rate
+    shaping = gamma * phi_curr - phi_prev        # 核心: 净变化差 = 退步立刻倒扣!
+    terminal = (1.0 if all_passed else 0.0) if done else 0.0
+    return terminal + shaping
+```
+
+<strong>代码拆解</strong>：第 10–11 行用“先验门控”替代直接相加的 $$\alpha R_{\text{format}}$$，彻底杜绝模型只背格式混分；第 18 行 `phi_curr - phi_prev` 是 PBRS 的代码本体：只要某轮把本来通过的单元测试改挂了，`shaping` 立刻变成负数扣回去。
+
+{% endhint %}
+
+## RL Training 与 Test-Time Scaling 的探索机制对比
+
+“探索（Exploration）”在训练期（RL Training）和测试期（Test-Time Scaling）有着截然不同的目标与实现手段，二者又共同决定了模型的上限表现（图 3.3）。
+
+![](assets/s0-02-reward-exploration-3.svg)
+
+*图 3.3　不同 RL 训练策略下的 $$\text{pass@}k$$ 探索曲线对比：熵坍缩会损害测试期扩展潜力*
 
 ### RL 训练期（Training-Time）的探索方式
 
@@ -156,6 +206,50 @@ $$
       - <strong>长思维链自发搜索（Sequential CoT）</strong>：经 RL 涌现出“反思（Wait/However）—回溯—多角度验算”的模型，在单条上下文内就能完成串行试错与分支切换，DeepSeek-V4 的 `reasoning_effort = low / high / max` 即直接调控这一串行推理预算；
 
       - <strong>显式树搜索（MCTS / Beam Search / ToT）</strong>：在步骤节点利用 PRM 或 Value Head 剪枝低潜力的中间分支，并把算力集中到高价值子树。
+
+{% hint style="success" %}
+**动手试试：无偏 $$\text{pass@}k$$ 评估器与 5 步组合推理概率计算代码**
+
+评估 Test-Time Scaling 时，严禁用有偏的 $$1 - (1 - c/n)^k$$ 代替无偏组合公式，下面几行脚本即可验证两者差距与组合放大威力：
+
+```python
+import math
+
+def pass_at_k_unbiased(n: int, c: int, k: int) -> float:
+    # n 次独立采样中命中 c 次；若错误数 (n - c) 少于抽样数 k，则必中无疑 (1.0)
+    if n - c < k:
+        return 1.0
+    return 1.0 - math.comb(n - c, k) / math.comb(n, k)
+
+print("n=8, c=1, k=4 无偏 vs 有偏:",
+      round(pass_at_k_unbiased(8, 1, 4), 3), round(1 - (1 - 1/8)**4, 3))
+print("5步串联 Base(p=0.10) pass@256:", f"{1 - (1 - 0.10**5)**256:.4%}")
+print("5步串联 ProRL(p=0.75) pass@16:", f"{1 - (1 - 0.75**5)**16:.2%}")
+```
+
+<strong>代码拆解</strong>：第 4–6 行通过组合数精确扣除“$$k$$ 次全抽中失败样本”的概率；第 11–12 行演示即使每一步只把单步准确度从 $$0.10$$ 练到 $$0.75$$，5 步串联的 $$\text{pass@}16$$ 也能从近乎零（$$0.26\%$$）跃迁到 $$98.69\%$$。
+
+{% endhint %}
+
+{% hint style="success" %}
+**对照实验与结果实证：Reward Hacking 拦截实证与 Base vs 熵坍缩 RL vs ProRL 实测对照**
+
+结合代码验算与开源 RLVR 基准消融实验（Yue et al., 2025；NVIDIA ProRL, 2025），对比两类典型对照现象：
+
+```bash
+# 1. Reward 设计消融 (Code / Math RLVR):
+#   加性格式奖 (0.1*fmt + acc, 无拦截): 训练初期模型只刷格式模板拿 0.1 或插 sys.exit(0) 骗 1.0
+#   门控格式奖 + 反作弊扫描 (上文 code): 未过单测前格式分严格为 0, 彻底杜绝混分作弊
+
+# 2. pass@k 无偏实测与 Yue vs ProRL 对比:
+#   n=8, c=1 -> 无偏 pass@4 = 0.500 (vs 有偏低估公式 0.414, 偏差高达 8.6 个百分点!)
+#   短周期同质 RL (对称 Clip=0.2, 固定 KL): pass@1 从 22%->56%, 但 pass@256 被 Base(82%) 反超(76%)
+#   保护熵探索 RL (Clip-Higher / ProRL Reset): pass@1 升至 62%+, 且 pass@256(91%) 持续稳压 Base
+```
+
+<strong>实验结论</strong>：没有门控的加性辅助奖必然诱发 Reward Hacking；而忽视大 $$k$$ $$\text{pass@}k$$ 的短视对称 Clip 虽然拉高了单次贪心精度，却往往以牺牲测试期多路探索边界为代价。
+
+{% endhint %}
 
 ### 训练期探索与测试期扩展的耦合关系
 

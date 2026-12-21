@@ -23,6 +23,8 @@ BOXES = {
     "summary": ("info", "本章小结"),
     "casestudy": ("info", "案例"),
     "tryit": ("success", "动手试试"),
+    "timeline": ("warning", "技术年轮：新旧概念图谱"),
+    "experiment": ("success", "对照实验与结果实证"),
     "pitfall": ("danger", "常见误区"),
 }
 

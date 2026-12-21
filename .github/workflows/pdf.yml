@@ -29,7 +29,14 @@ jobs:
       - run: |
           make JOBS=$(nproc) || {
             echo "=== TeX Error Summary ==="
-            grep -n -C 3 '^!' *.log tikz-cache/*.log 2>/dev/null | head -n 120 || true
+            grep -a -n -C 3 '^!' *.log tikz-cache/*.log 2>/dev/null | head -n 120 || true
+            for f in tikz-cache/*.log; do
+              [ -f "$f" ] || continue
+              if [ ! -f "${f%.log}.pdf" ]; then
+                echo "=== Missing PDF Log Tail: $f ==="
+                tail -n 40 "$f" || true
+              fi
+            done
             exit 1
           }
       - run: cp 讲义.pdf llm-rl-notes.pdf

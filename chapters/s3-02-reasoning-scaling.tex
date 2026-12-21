@@ -128,12 +128,12 @@ Yue 等人（2025，\emph{Does RL Really Incentivize Reasoning Capacity in LLMs 
 \addlegendentry{传统 GRPO（固定 $\pi_{\text{ref}}$ 与剪裁 $\implies$ 早期饱和）}
 
 % ProRL periodic reset keeps climbing
-\addplot[thick, blue!80!black, coordinates {
+\addplot[thick, blue!80!black] coordinates {
   (0,25) (250,43) (500,53) (800,57)
   (801,57.5) (1100,64) (1500,67.5)
   (1501,68) (1850,73) (2200,75.5)
   (2201,75.8) (2600,79) (3000,81)
-}];
+};
 \addlegendentry{ProRL（周期性重置 $\pi_{\text{ref}}$ + 优化器状态 + Clip-Higher）}
 
 % Vertical lines showing resets

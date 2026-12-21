@@ -10,10 +10,21 @@
 
 在完成 Rollout 轨迹采样与环境打分后，大规模 RL 训练进入最沉重的计算引擎阶段：\textbf{多机多卡策略更新（Actor Forward / Loss / Backward / Optimizer Step）}。与单纯自回归语言模型预训练不同，RL 训练面对极度动态变长的生成轨迹、复杂的 Token 掩码、稀疏专家路由以及长达数十万 token 的推理链，其多卡反向传播与并行通信呈现出独特的工程挑战。
 
-\section{核心问题 I7：多机多卡 RL 训练如何实现反向传播？}
+\section{千卡反传交响乐：5D 并行拓扑下的 RL 反向传播怎么跑？}
 \label{s5-01:sec-dist-backprop}
 
 多机多卡 RL 训练的反向传播核心遵循“\textbf{序列紧凑打包 $\to$ 分块高精度对数概率重算 $\to$ 多维并行通信反向归约}”三段式流水（图~\ref{s5-01:fig-5d-parallel}）。
+
+\begin{intuition}[：5 秒记清 5D 并行各自在切“哪一刀”]
+刚接触分布式训练的人常被 TP/CP/EP/PP/FSDP 五个英文缩写绕晕，其实把“一批长考卷 + 一本厚教科书”想象成车间任务就一秒分清：
+\begin{itemize}
+  \item \textbf{DP / FSDP（数据并行与分片）}：按\textbf{考卷份数}切（8 张卡每人分一叠不同题目的考卷；FSDP 还会把厚教科书撕开每人只背 $1/8$，念到那一页时才向同屋卡现借凑整）；
+  \item \textbf{TP（张量并行）}：把\textbf{单个大模型乘法矩阵}按列/行横劈几刀，同屋几张卡合作算完同一道大乘法的不同切片再汇总；
+  \item \textbf{CP（长上下文并行）}：把一份 $128\text{k}$ 字的\textbf{超长考卷}按段落剪成前、中、后截分给多张卡，大家轮流传看历史段落笔记（KV）；
+  \item \textbf{EP（MoE 专家并行）}：全校 $256$ 位专科医生（专家）分别坐在不同诊室（GPU）里，每个 Token 按挂号结果走通道转诊去对应诊室看病再走回来；
+  \item \textbf{PP（流水线并行）}：按\textbf{楼层高低}接力（1 号卡只算第 $1\sim 10$ 层，算完把中间草稿递给 2 号卡算第 $11\sim 20$ 层）。
+\end{itemize}
+\end{intuition}
 
 \begin{figure}[htbp]
 \centering
@@ -50,7 +61,7 @@
   \item \textbf{Gradient Accumulation 期间关闭冗余梯度通信（\code{no\_sync}）}：通常一次全局 Policy Step 需要拆成多个 Micro-batch 累加，只有最后一个 Micro-batch 才触发跨机 DP/FSDP 梯度 \code{ReduceScatter}/\code{AllReduce}，此前所有步都在本地显存默默累加梯度。
 \end{enumerate}
 
-\section{核心问题 A9：LLM 训练如果不小心多 All-Reduce 了几次 Loss，会发生什么？}
+\section{手滑酿大祸：多 All-Reduce 几次 Loss 为何能把 AdamW 也送进急诊室？}
 \label{s5-01:sec-multi-allreduce}
 
 这道题看似是分布式框架代码手滑引发的低级 Bug，实则串联了\textbf{计算图微分链、SGD vs AdamW 优化动力学、梯度裁剪、混精度缩放以及 RL 多项损失耦合}五大核心底层原理！
@@ -59,7 +70,7 @@
 
 \subsection{错误定位：对带有计算图的张量 / 梯度多次执行归约（World Size = $W$）}
 
-在标准 DDP / FSDP / Megatron 训练中，正确的执行逻辑是：\textbf{第 $r$ 张卡独立计算本地局部损失 $\ell_r(\theta)$，直接调用 \code{\_\_loss\_\_.backward()}；由通信框架自动在梯度层面执行一次 \code{AVG}（或 \code{SUM} 后除以 $W$）}，从而得到无偏全局平均梯度：
+在标准 DDP / FSDP / Megatron 训练中，正确的执行逻辑是：\textbf{第 $r$ 张卡独立计算本地局部损失 $\ell_r(\theta)$，直接调用 \code{loss.backward()}；由通信框架自动在梯度层面执行一次 \code{AVG}（或 \code{SUM} 后除以 $W$）}，从而得到无偏全局平均梯度：
 \[
 \bar{g} = \frac{1}{W}\sum_{r=1}^W \nabla_\theta \ell_r(\theta)
 \]
@@ -79,8 +90,8 @@
   \item \textbf{AdamW 的“伪尺度不变性”四大致命破绽}：
   虽然理论上若在训练第一天就永远固定将纯梯度乘上常数 $c$、且 $\epsilon=0$、且没有其他约束时，Adam 比率 $\frac{\hat{m}_t}{\sqrt{\hat{v}_t}} = \frac{c\cdot \hat{m}_t}{\sqrt{c^2 \cdot \hat{v}_t}}$ 似乎能约去 $c$；但在真实大模型 RL 工程中这四个假设\textbf{全部破碎}：
   \begin{itemize}
-    \item \textbf{破绽 A：全局梯度裁剪（\code{clip\_grad\_norm\_}）完全锁死方向与幅度！} 大模型训练标配在 \code{step()} 前按全局 $\ell_2$ 范数上限 $\tau=1.0$ 裁剪梯度。一旦梯度被多 All-Reduce 放大 $64\times$ 或 $4096\times$，原本 $\|g\| = 0.3$（不裁剪、保留完整相对大小信息）的精细更新也会爆涨到 $20\sim 1200 \gg 1.0$，导致\textbf{每一步梯度被粗暴削平、丧失原本不同 Step 间的真实曲率比例}，甚至触发内部混合精度 AMP GradScaler 误判为 \code{inf} 并持续跳过优化器更新！
-    \item \textbf{破绽 B：FP16 / BF16 数值溢出与 $\epsilon$ 掩盖失效}：放大 $W^k$ 倍极易在 BF16/FP16 中间反向激活梯度中直接冲穿动态范围产生 \code{NaN}；反之若因误用 \code{AVG} 导致梯度缩小为 $1/W$（例如从 $10^{-5}$ 缩至 $10^{-7}$），当尺度接近或小于 Adam 超参 $\epsilon = 10^{-8}$ 时，分母 $\sqrt{v_t} + \epsilon$ 被常数 $\epsilon$ 主导，\textbf{尺度不变性瞬间失效，步长严重塌缩、训练几乎停摆}，同时解耦权重衰减 $-\eta\lambda\theta$ 相对有效信号权重失真（模型权重被强行缩向零）！
+    \item \textbf{破绽 A：全局梯度裁剪（\code{clip\_grad\_norm\_}）直接把方向和幅度全踩平！} 大模型训练标配在 \code{step()} 前按全局 $\ell_2$ 范数上限 $\tau=1.0$ 裁剪梯度。假设在 $W=64$ 卡集群上，第 1 步本来真实梯度范数是温柔的 $\|g_1\| = 0.3$，第 2 步是陡峭的 $\|g_2\| = 0.9$（都未触顶 $1.0$，保留了 $3:1$ 的精细曲率信息）；一旦多调一次 \code{SUM} All-Reduce 放大 $64\times$，两者瞬间暴涨成 $19.2$ 和 $57.6$，双双撞上 $\tau=1.0$ 天花板被强行削成同样大小！步与步之间原本的轻重缓急信号荡然无存，甚至直接触发 AMP GradScaler 误判 \code{inf} 跳过更新！
+    \item \textbf{破绽 B：FP16 / BF16 数值溢出与 $\epsilon$ 掩盖失效}：放大 $W^k$ 倍极易在 BF16/FP16 中间反向激活梯度中直接冲穿动态范围产生 \code{NaN}；反之若因误用可微 \code{AVG} 导致梯度缩小为 $1/W$（例如精细 RL 策略梯度本来只有 $g = 10^{-6}$，除以 $W=64$ 后瞬间跌到 $1.56\times 10^{-8}$），当尺度接近或小于 Adam 超参 $\epsilon = 10^{-8}$ 时，分母 $\sqrt{v_t} + \epsilon$ 被常数 $\epsilon$ 主导，\textbf{尺度不变性瞬间失效，有效步长塌缩成几乎不更新}，与此同时解耦权重衰减 $-\eta\lambda\theta$ 丝毫没打折、相对权重猛增，活生生把模型权重持续往 $0$ 压缩！
     \item \textbf{破绽 C：动量统计瞬态失配（若发生在训练中途）}：如果在某个分支（例如偶尔触发长尾或混合某一步）比平时多做了 1 次 All-Reduce，该步分子 $m_t$ 陡增 $W$ 倍而分母平方根 $\sqrt{v_t}$ 还记着前几十步的温和历史尺度，造成该步参数猛烈冲出局部最优谷！
     \item \textbf{破绽 D：跨损失项与序列长度样本不均衡}：在 RL（PPO/GRPO）中我们通常有多项加权损失 $\mathcal{L}_{\text{total}} = \mathcal{L}_{\text{pg}} + \beta \mathcal{L}_{\text{KL}} + \gamma \mathcal{L}_{\text{aux}}$，或者在部分 Rank 触发条件分支（例如只有某些 Rank 分到的样本触发过长惩罚/MoE Aux）。如果仅对其中某一分支多做了 All-Reduce，多目标权重系数 $\beta, \gamma$ 直接错位 $W$ 倍，算法彻底跑偏！
   \end{itemize}
@@ -91,7 +102,7 @@
 记住分布式统计与日志打印的黄金铁律：\textbf{一切仅用于日志上报、监控绘图与动态采样的统计值（如 \code{logging\_loss}、\code{mean\_kl}），在传入 \code{dist.all\_reduce} 前必须强制调用 \code{.detach()}（或包裹在 \code{with torch.no\_grad():} 中）！} 且在 FSDP / DeepSpeed 环境下，严禁用户自己手写跨进程梯度缩放后又交由框架重复平均。
 \end{pitfall}
 
-\section{核心问题 I10：MoE 的 EP（Expert Parallelism）对吞吐的影响}
+\section{从单卡溢出到吞吐瓶颈：MoE 专家并行的双刃剑效应}
 \label{s5-01:sec-moe-ep}
 
 当 MoE 模型总参数达到 $671\text{B}\sim 1.6\text{T}$（包含数百个局部细粒度专家）时，单张显卡显存根本装不下全部专家，于是必须引入\textbf{专家并行（Expert Parallelism, EP）}——将不同编号的专家权重分散放置在不同的 GPU Rank 上，Token 经 Router 选中后通过 \code{All-to-All}（Dispatch 与 Combine）跨卡发送并取回计算结果。EP 对 RL 系统总体吞吐（Tokens/s/GPU）是一把鲜明的双刃剑（表~\ref{s5-01:tab-ep-throughput}）：
@@ -121,7 +132,7 @@ RL 场景独有冲击 & 结合 \textbf{DeepEP + 双微批乒乓（Dual-Batch Ove
 \end{enumerate}
 \end{engineering}
 
-\section{核心问题 I11：Long Context 下的计算通信重叠与 FSDP 并行}
+\section{百万上下文不停机：Long Context 并行与 FSDP2 异步重叠术}
 \label{s5-01:sec-lc-fsdp}
 
 当 Agentic RL 与长思考 CoT 把上下文推向 $64\text{k}\sim 256\text{k}$ 甚至 $1\text{M}$ tokens 时，单张 GPU 再也放不下单条样本的 Attention 激活值，必须在常规 \textbf{FSDP/DP} 之上叠加入 \textbf{Context Parallelism（CP / 上下文序列并行）}。二者分别治理“序列激活空间切分”与“模型参数/优化器空间切分”，其计算—通信重叠机理截然不同。

@@ -10,10 +10,20 @@
 
 在典型的同步或半异步 LLM RL 训练循环中，\textbf{70\%$\sim$90\% 的端到端墙钟时间（Wall-Clock Time）都消耗在 Rollout 推理采样阶段}。理解现代分布式推理引擎内部数据怎么传、显存怎么管、Batch 怎么调，直接决定了相同 GPU 集群每日能吐出的轨迹样本通量（Samples/GPU/Day）。
 
-\section{核心问题 I2：分布式推理中的 KV Cache 传输与多卡通信优化}
+\section{打通大动脉：分布式推理下的 KV 搬运与多卡通信隐身术}
 \label{s4-02:sec-dist-serving}
 
-大模型推理具有显著的两阶段物理性格分裂：\textbf{Prefill（首字预填充）阶段}并行处理整段提示词，属于\textbf{计算受限（Compute-Bound）}；\textbf{Decode（自回归逐字解码）阶段}每步只吐出单个 token 并反复拉取全部权重与历史 KV Cache，属于\textbf{显存带宽与网络通信受限（Memory-Bandwidth \& Communication-Bound）}。当这一架构延伸至多机多卡分布式部署与长思维链场景时，通信优化聚焦于以下两条主线。
+大模型推理具有显著的两阶段物理性格分裂：\textbf{Prefill（首字预填充）阶段}并行处理整段提示词，属于\textbf{计算受限（Compute-Bound）}；\textbf{Decode（自回归逐字解码）阶段}每步只吐出单个 token 并反复拉取全部权重与历史 KV Cache，属于\textbf{显存带宽与网络通信受限（Memory-Bandwidth \& Communication-Bound）}。
+
+\begin{intuition}[：“整车拉书” Prefill vs “写一字跑一趟仓库” Decode]
+为什么大模型读 $10000$ 字题目只要零点几秒（Prefill），自己憋出 $1000$ 字回答却要磨蹭十几秒（Decode）？把 GPU 的高带宽显存（HBM）想象成地下书库，Tensor Core 算力单元想象成坐在桌前神速算账的大师：
+\begin{itemize}
+  \item \textbf{Prefill（Compute-Bound）}：10000 个提示词是一起进来的！搬运工只需要进书库搬 $1$ 趟模型权重，算账大师就能把全篇 10000 个字在桌上一口气算完，算力吃得饱饱的；
+  \item \textbf{Decode（Memory-Bandwidth Bound）}：自回归生成必须“说完第 $t$ 个字，才知道第 $t+1$ 个字在哪儿接”。于是每吐出区区 1 个字，搬运工都得重新钻进书库把几百 GB 模型权重和历史 KV 笔记全部再扛回桌上，大师算完这一字后权重又得扔掉重搬！所以“每搬 1 字节能干几次算术”（即算术强度 $\text{Arithmetic Intensity} \approx B$）几乎完全取决于\textbf{一次并发同时服务多少条请求 $B$}——单并发时 $99\%$ 时间大师都在发呆等搬运工！
+\end{itemize}
+\end{intuition}
+
+当这一架构延伸至多机多卡分布式部署与长思维链场景时，通信优化聚焦于以下两条主线。
 
 \subsection{线一：KV Cache 传输优化（从 PD 分离到零拷贝直传）}
 
@@ -57,7 +67,7 @@
 Agentic RL 的 Multi-Turn Rollout 极其适合结合 \textbf{Mooncake / SGLang HiCache + 粘性路由（Sticky Prefix Routing）}：同一个 Agent 会话的第 1 轮工具调用往往只需几十毫秒前向，随后进入长达 $2\sim 10$ 秒的沙盒等待；通过 \code{sgl-router} 缓存感知一致性哈希，在第 $k+1$ 轮工具结果返回时，路由器优先把请求重新导回持有该会话 Radix KV 树（或近邻主机内存缓存）的同一推理实例上，可将 $90\%+$ 的历史多轮重算消耗降为零！
 \end{agentic}
 
-\section{核心问题 I5：Continuous Batching 冲击与 vLLM vs SGLang 剖析}
+\section{连续批处理的双刃剑：vLLM 与 SGLang 在 RL 中的暗战}
 \label{s4-02:sec-cb-vllm-sglang}
 
 \subsection{Continuous Batching 引入 RL 训练会引发哪四大问题？}
@@ -65,7 +75,7 @@ Agentic RL 的 Multi-Turn Rollout 极其适合结合 \textbf{Mooncake / SGLang H
 在传统固定离线推理服务中，\textbf{Continuous Batching（Iteration-Level Scheduling）} 是压榨吞吐的绝对主力——每解码完 1 步就动态踢出已完成请求、立即插入新到达请求。然而当把它原封不动塞进需要严谨数学收敛性的 \textbf{RL Rollout} 循环里时，却会撞上四个棘手难题：
 
 \begin{enumerate}
-  \item \textbf{Batch Invariance 破坏与 MoE 训推分布偏移（最隐蔽的算法毒药）}：随着每一轮迭代里不同请求不断加入和退出，每步前向传播的真实批大小 $B_{\text{step}}$ 在剧烈跳跃（例如这一步 $B=43$，下两步变成 $B=19$）。在 CUDA GEMM/Attention Split-K 并行归约树下，\textbf{改变 Batch Size 会改写浮点累加顺序，引发 logits 毫秒级微小漂移}；遇上 MoE 模型直接造成路由翻转，令 $\pi_{\text{infer}} \neq \pi_{\text{train}}$ 剧烈震荡（第 11 章专门拆解该物理根源！）；
+  \item \textbf{Batch Invariance 破坏与 MoE 训推分布偏移（最隐蔽的算法毒药）}：随着每一轮迭代里不同请求不断加入和退出，每步前向传播的真实批大小 $B_{\text{step}}$ 在剧烈跳跃（例如这一步 $B=43$，下两步变成 $B=19$）。在 CUDA GEMM/Attention Split-K 并行归约树下，\textbf{改变 Batch Size 会改写浮点累加顺序，引发 logits 毫秒级微小漂移}；遇上 MoE 模型直接造成路由翻转，令 $\pi_{\text{infer}} \neq \pi_{\text{train}}$ 剧烈震荡（第 12 章第~\ref{s5-02:sec-batch-invariance}节专门拆解该物理根源！）；
   \item \textbf{长尾 OOM 抢占与重算雪崩}：GRPO 常需为每个 Prompt 同时生成 $G=8\sim 64$ 条最长可达 $32\text{k}$ 的思维链。在 Continuous Batching 激进接纳新请求的驱动下，KV 显存池常常被初期短请求迅速填满；随着几条长思考分支步步拉长，池子瞬间枯竭并触发频繁的 \textbf{Preemption（抢占踢出与全部 Recompute）}，严重拖垮有效吞吐；
   \item \textbf{权重同步（Weight Sync）时的排空气泡与策略撕裂}：同步或半异步框架每隔一段必须把最新参数 $\theta_{k+1}$ 推给推理引擎。在 Continuous Batching 下不能一边让旧请求跑在 $\theta_k$ 上一边直接用 $\theta_{k+1}$ 覆写权重——否则同一条回答前半段是 $\theta_k$ 生成、后半段变成 $\theta_{k+1}$ 且 KV 状态彻底冲突！必须先停收新请求、等当前所有在途长请求全部 Drain（排空长尾气泡），或干脆用 Abort + Partial Rollout 强行中止；
   \item \textbf{Agentic 工具异步等待带来的槽位空占与碎片化}：多轮沙盒或远程网页浏览请求在等待外部工具返回期间（$1\sim 30$ 秒），如果继续把几十万 token 的上下文 KV 页钉死在显存调度队列里，显存迅速锁死；而直接抢占丢弃又导致恢复时昂贵的重新 Prefill。
@@ -121,10 +131,10 @@ MoE / 确定性 / 生态成熟度 & 社区生态最庞大、兼容性最好（Ve
 \end{tabularx}}
 \end{table}
 
-\section{核心问题 I6：如何观测推理与训练期的真实利用率与 KV 利用率？}
+\section{破除 100\% 假象：怎么看推理和训练期真正的 GPU 与 KV 利用率？}
 \label{s4-02:sec-utilization}
 
-工程师在看板前最常犯的错误，就是盯着 \code{nvidia-smi} 上跳动的 \textbf{\code{GPU-Util: 100\%} 便误以为系统算力吃满了}。事实上，\code{nvidia-smi} 的 \code{GPU-Util} 仅仅表示\textbf{过去采样窗口内是否存在至少一个 CUDA Kernel 正在运行}——就算只有一个极度低效的 1-thread Kernel 在搬内存，它也会显示 \code{100\%}！正确诊断 RL 集群利用率必须将 \textbf{Rollout 推理期}与 \textbf{Training 训练期}彻底拆开。
+工程师在看板前最常犯的错误，就是盯着 \code{nvidia-smi} 上跳动的 \textbf{\code{GPU-Util: 100\%} 便误以为系统算力吃满了}。如果把 GPU 比作一间大厨房，\code{nvidia-smi} 的 \code{GPU-Util} 就像门口装的一只“灯亮没亮”传感器：只要厨师哪怕只拿一根筷子慢悠悠搅一锅汤，门口灯也照样显示 \code{100\%} 正在营业！事实上它仅代表\textbf{过去采样窗口内是否存在至少一个 CUDA Kernel 在运行}——正确诊断 RL 集群利用率必须将 \textbf{Rollout 推理期}与 \textbf{Training 训练期}彻底拆开。
 
 \subsection{第一部分：vLLM / SGLang Rollout 推理期的利用率怎么看？}
 

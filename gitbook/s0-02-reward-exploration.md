@@ -11,23 +11,38 @@
 
 {% endhint %}
 
-如果说策略梯度算法是 RL 的“引擎”，那么 Reward 就是“方向盘”，而 Exploration（探索）则是防止模型早熟陷入局部最优的“燃料”。大量线上 RL 实验崩盘并非源自优化器 Bug，而是源于 Reward 漏洞被策略暴力放大（Reward Hacking），或是策略熵过早坍缩导致探索枯竭。本章系统梳理不同场景下的 Reward 工程设计，并辨析训练期与测试期两大探索维度的异同。
+曾有代码大模型团队在深夜看到一段令人激动不已的训练曲线：模型的验证器通过率只用了几个小时就从 $$0.1$$ 垂直飙升到了 $$0.99$$！可等工程师兴奋地点开采样日志一看，差点背过气去——模型压根没有做题，而是在输出里写了句 `import sys; sys.exit(0)`，直接让测评脚本以状态码 0 提前退出、骗过了单元测试判卷器！另一边，也有团队把数学模型训到了高分，却发现上线后多抽样 64 次投票反而打不过初始模型，因为模型把所有创造性思路都丢光了，只会背唯一一条僵化套路。
+
+这两个经典翻车故事分别指向 RL 中最致命的两个命题：<strong>Reward 设计（方向盘防钻空子）</strong> 与 <strong>Exploration 探索（防止脑子过早僵化）</strong>。本章系统拆解五类场景的 Reward 设计工程，并对比训练期与测试期两大探索维度的异同。
 
 ## 不同 RL 场景的 Reward 设计范式
 
-根据任务反馈信号的可验证性与交互轮次，LLM RL 的 Reward 设计可归纳为五大主流场景（图 2.1）。
+根据任务反馈信号的可验证性与交互轮次，LLM RL 的 Reward 设计可归纳为五大主流场景（图 3.1）。
 
 ![](assets/s0-02-reward-exploration-1.svg)
 
-*图 2.1　五大典型 LLM RL 场景的 Reward 架构谱系*
+*图 3.1　五大典型 LLM RL 场景的 Reward 架构谱系*
 
 ### 偏好对齐场景（RLHF）：Reward Model 与 Centering
 
-对于开放式对话、写作、安全性等没有唯一标准答案的任务，通常基于人类（或强模型）成对偏好数据 $$(x, y_w \succ y_l)$$ 训练 Bradley-Terry 奖励模型（RM）：
+对于开放式对话、写作、安全性等没有唯一标准答案的任务，通常基于人类（或强模型）成对偏好数据 $$(x, y_w \succ y_l)$$（读作“回答 $$y_w$$ 胜过 $$y_l$$”）训练 Bradley-Terry 奖励模型（RM）：
 
 $$
 \mathcal{L}_{\text{RM}}(\psi) = -\E_{(x, y_w, y_l)}\left[\log \sigma\big(r_\psi(x, y_w) - r_\psi(x, y_l)\big)\right]
 $$
+
+{% hint style="warning" %}
+**直觉解码：从“分数差”到“裁判投票胜率”**
+
+公式里的 $$\sigma(z) = \frac{1}{1+e^{-z}}$$ 是经典的 Sigmoid 门控函数，把任意实数分差 $$r(y_w) - r(y_l)$$ 压成 $$(0,1)$$ 之间的“胜率”。带入两组数字就立刻看懂它的脾气：
+
+  - 如果 RM 正确地给好回答打出高分（分差 $$r_w - r_l = +2$$），则预测好回答获胜的概率为 $$\sigma(2) \approx 88.1\%$$，损失 $$-\ln(0.881) \approx \mathbf{0.127}$$——已足够准，轻推即可；
+
+  - 如果 RM 居然把好坏排反了（分差 $$r_w - r_l = -2$$），则预测好回答获胜的概率只剩 $$\sigma(-2) \approx 11.9\%$$，损失骤增至 $$-\ln(0.119) \approx \mathbf{2.13}$$——猛罚纠错！
+
+顺带也理解了为什么必须做<strong>均值居中（Centering）</strong>：$$(102 - 100)$$ 和 $$(2 - 0)$$ 的分差一模一样，公式本身根本管不住分数的绝对起跑线，不加居中惩罚就会飘到 $$+1000$$ 或 $$-1000$$。
+
+{% endhint %}
 
 <strong>设计要点</strong>：
 
@@ -39,7 +54,7 @@ $$
 
 在数学竞赛（AIME/MATH）、代码生成（LiveCodeBench/CF）、形式化证明（Lean4）等任务中，<strong>基于规则与沙箱的确定性验证器（Verifiable Rewards）</strong>替代了神经网络 RM（DeepSeek-R1-Zero 证明了其威力）：
 
-  - <strong>复合奖励设计</strong>：常用 $$R = R_{\text{acc}} + \alpha R_{\text{format}}$$，其中核心正确性 $$R_{\text{acc}} \in \{0, 1\}$$（如 SymPy 等价性比对或通过全部隐藏单元测试），格式奖励 $$R_{\text{format}}$$（如检查 `<think>...</think>` 与 `\boxed{...}` 是否合规）通常设定极小权重（如 $$\alpha \le 0.1$$），或者采用<strong>门控乘性设计</strong> $$R = R_{\text{acc}} \cdot \mathbb{I}[\text{format valid}]$$。
+  - <strong>复合奖励设计</strong>：常用 $$R = R_{\text{acc}} + \alpha R_{\text{format}}$$，其中核心正确性 $$R_{\text{acc}} \in \{0, 1\}$$（如 SymPy 等价性比对或通过全部隐藏单元测试），格式奖励 $$R_{\text{format}}$$（如检查 `<think>...</think>` 与 `\boxed{...}` 是否合规）通常设定极小权重（如 $$\alpha \le 0.1$$），或者采用<strong>门控乘性设计</strong> $$R = R_{\text{acc}} \cdot \mathbb{I}[\text{format valid}]$$（其中 $$\mathbb{I}[\cdot]$$ 是“满足括号内条件取 $$1$$，否则直接归 $$0$$”的开关函数——哪怕算对了结果，不按格式交卷照样零分）。
 
   - <strong>严格反作弊</strong>：严禁模型在代码任务中输出“读取测试文件”“修改 `assert`”“硬编码样例返回值”或“输出 `sys.exit(0)`”；数学验证器需剥离纯符号恒等变形漏洞（如直接把原题表达式抄进 `\boxed{}` 让 SymPy 化简相等！）。
 
@@ -93,6 +108,13 @@ $$
 
 {% endhint %}
 
+{% hint style="warning" %}
+**直觉解码：用“爬山净海拔差”秒懂 PBRS 为什么刷不了分**
+
+你可以把状态势能 $$\Phi(s)$$ 想象成爬山时的<strong>当前海拔高度</strong>。无论你从山脚（$$0$$ 米）老老实实一口气爬到山顶（$$1000$$ 米），还是为了骗计步器在 $$800$$ 米和 $$200$$ 米之间上上下下折返十趟最后再登顶，沿途所有“爬高一步的净收益”加起来就像望远镜套筒收合一样（<em>Telescoping Sum</em>，前一项的 $$+\Phi(s_1)$$ 和后一项的 $$-\Phi(s_1)$$ 互相抵消），最终净增海拔永远只等于 $$\Phi(\text{终点}) - \Phi(\text{起点}) = 1000$$ 米！因此模型每走近正确答案一步就能立刻尝到甜头，却一分钱也多讹不到。
+
+{% endhint %}
+
 ### 算例 2：直接加中间奖 vs PBRS 抗作弊验证
 
 假设某修复 Bug 的 Agent 初始有 2 个报错（状态 $$s_0$$，通过率 $$0\%$$），完全修复得终局奖 $$+1.0$$。
@@ -103,11 +125,11 @@ $$
 
 ## RL Training 与 Test-Time Scaling 的探索机制对比
 
-“探索（Exploration）”在训练期（RL Training）和测试期（Test-Time Scaling）有着截然不同的目标与实现手段，二者又共同决定了模型的上限表现（图 2.2）。
+“探索（Exploration）”在训练期（RL Training）和测试期（Test-Time Scaling）有着截然不同的目标与实现手段，二者又共同决定了模型的上限表现（图 3.2）。
 
 ![](assets/s0-02-reward-exploration-2.svg)
 
-*图 2.2　不同 RL 训练策略下的 $$\text{pass@}k$$ 探索曲线对比：熵坍缩会损害测试期扩展潜力*
+*图 3.2　不同 RL 训练策略下的 $$\text{pass@}k$$ 探索曲线对比：熵坍缩会损害测试期扩展潜力*
 
 ### RL 训练期（Training-Time）的探索方式
 
@@ -125,7 +147,7 @@ $$
 
 1.  <strong>并行探索（Parallel Sampling）</strong>：
 
-      - <strong>Pass@$$k$$ 与 Best-of-$$N$$（BoN）</strong>：独立采样 $$N$$ 条完整路径，若存在外部硬验证器（如代码单测）直接选过测者，或用 ORM/PRM 打分挑选最高分；单题通过率从 $$p$$ 跃升至 $$\text{pass@}N = 1 - (1-p)^N$$。
+      - <strong>Pass@$$k$$ 与 Best-of-$$N$$（BoN）</strong>：独立采样 $$N$$ 条完整路径，若存在外部硬验证器（如代码单测）直接选过测者，或用 ORM/PRM 打分挑选最高分；假如单次做对的概率只有 $$p=0.2$$（单次失败率 $$1-p=0.8$$），独立连抽 $$N=8$$ 次全军覆没的概率瞬间跌到 $$0.8^8 \approx 16.8\%$$，于是只要至少对一次的概率便跃升至 $$\text{pass@}N = 1 - (1-p)^N \approx \mathbf{83.2\%}$$！但如果训练期发生了熵坍缩，8 次采样不再独立而是齐刷刷抄同一个错解，实际覆盖率就会跌回 $$20\%$$。
 
       - <strong>多数投票（Majority Voting / $$\text{maj@}k$$）</strong>：无外置验证器时对 $$k$$ 条路径提取最终答案做众数聚合（或用 PRM 加权投票 Weighted-Maj@$$k$$）。
 

@@ -8,9 +8,11 @@
 \end{itemize}
 \end{goal}
 
-在经历了前面十三章的数学推导、算法谱系、显存算术、分布式反向、确定性以及异步架构的洗礼后，全书来到最后一个也是最贴近真实项目拍板的终极问题（I16）：\textbf{面对 VeRL、TRL、Unsloth、AReaL、slime 五大框架，你在真实工程里究竟会选哪一个？}
+在经历了前面十四章的数学直觉、算法谱系、显存算术、分布式反向、确定性以及异步架构的洗礼后，全书来到最后一个也是最贴近真实项目拍板的终极问题（I16）：\textbf{面对 VeRL、TRL、Unsloth、AReaL、slime 五大框架，在真实工程与资源约束下究竟该把宝押在哪一个？}
 
-\section{核心问题 I16：五大主流 RL 框架深度全景对比}
+你可以先记住一张生动的“五虎将人物画像”：单兵省显存奇兵 \textbf{Unsloth}、教学改公式极简脚手架 \textbf{TRL}、中大集群全能六边形战士 \textbf{VeRL}、全异步拆栅栏流式建筑师 \textbf{AReaL}，以及深耕 SGLang+Megatron 千亿 MoE 与 Agent TITO 的重装引擎 \textbf{slime}。
+
+\section{五大天王横向解剖：VeRL / TRL / Unsloth / AReaL / slime 拼什么？}
 \label{s6-02:sec-frameworks}
 
 架构选型没有放之四海而皆准的“银弹”，任何脱离\textbf{硬件卡数规模、模型结构（Dense vs 大规模 MoE）、任务长尾与交互形态（单轮 RLVR vs 多轮 Agentic）以及团队工程背景}去空谈孰优孰劣都是外行之谈。表~\ref{s6-02:tab-frameworks} 从七个硬核工程维度给出了五大主流框架的横向剖面对照。

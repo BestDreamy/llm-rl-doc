@@ -13,17 +13,30 @@
 
 在典型的同步或半异步 LLM RL 训练循环中，<strong>70%$$\sim$$90% 的端到端墙钟时间（Wall-Clock Time）都消耗在 Rollout 推理采样阶段</strong>。理解现代分布式推理引擎内部数据怎么传、显存怎么管、Batch 怎么调，直接决定了相同 GPU 集群每日能吐出的轨迹样本通量（Samples/GPU/Day）。
 
-## 核心问题 I2：分布式推理中的 KV Cache 传输与多卡通信优化
+## 打通大动脉：分布式推理下的 KV 搬运与多卡通信隐身术
 
-大模型推理具有显著的两阶段物理性格分裂：<strong>Prefill（首字预填充）阶段</strong>并行处理整段提示词，属于<strong>计算受限（Compute-Bound）</strong>；<strong>Decode（自回归逐字解码）阶段</strong>每步只吐出单个 token 并反复拉取全部权重与历史 KV Cache，属于<strong>显存带宽与网络通信受限（Memory-Bandwidth & Communication-Bound）</strong>。当这一架构延伸至多机多卡分布式部署与长思维链场景时，通信优化聚焦于以下两条主线。
+大模型推理具有显著的两阶段物理性格分裂：<strong>Prefill（首字预填充）阶段</strong>并行处理整段提示词，属于<strong>计算受限（Compute-Bound）</strong>；<strong>Decode（自回归逐字解码）阶段</strong>每步只吐出单个 token 并反复拉取全部权重与历史 KV Cache，属于<strong>显存带宽与网络通信受限（Memory-Bandwidth & Communication-Bound）</strong>。
+
+{% hint style="warning" %}
+**直觉解码：“整车拉书” Prefill vs “写一字跑一趟仓库” Decode**
+
+为什么大模型读 $$10000$$ 字题目只要零点几秒（Prefill），自己憋出 $$1000$$ 字回答却要磨蹭十几秒（Decode）？把 GPU 的高带宽显存（HBM）想象成地下书库，Tensor Core 算力单元想象成坐在桌前神速算账的大师：
+
+  - <strong>Prefill（Compute-Bound）</strong>：10000 个提示词是一起进来的！搬运工只需要进书库搬 $$1$$ 趟模型权重，算账大师就能把全篇 10000 个字在桌上一口气算完，算力吃得饱饱的；
+
+  - <strong>Decode（Memory-Bandwidth Bound）</strong>：自回归生成必须“说完第 $$t$$ 个字，才知道第 $$t+1$$ 个字在哪儿接”。于是每吐出区区 1 个字，搬运工都得重新钻进书库把几百 GB 模型权重和历史 KV 笔记全部再扛回桌上，大师算完这一字后权重又得扔掉重搬！所以“每搬 1 字节能干几次算术”（即算术强度 $$\text{Arithmetic Intensity} \approx B$$）几乎完全取决于<strong>一次并发同时服务多少条请求 $$B$$</strong>——单并发时 $$99\%$$ 时间大师都在发呆等搬运工！
+
+{% endhint %}
+
+当这一架构延伸至多机多卡分布式部署与长思维链场景时，通信优化聚焦于以下两条主线。
 
 ### 线一：KV Cache 传输优化（从 PD 分离到零拷贝直传）
 
-传统 Prefill 与 Decode 混跑在同一张卡上会产生严重的<strong>首字阻塞尾延迟（Decode Stall）</strong>：一个 $$32\text{k}$$ 提示词的 Prefill 会霸占整卡 Tensor Core 数百毫秒，打断同一集群里所有正在解码的生成请求。因此现代大模型服务（Mooncake、DistServe、vLLM Nixl、SGLang PD Disaggregation）普遍采用 <strong>PD 分离（Prefill–Decode Disaggregation）</strong>（图 9.1）：由专门的 P 节点算完首字后，把生成好的 KV Cache 通过高速网络推送至 D 节点接力解码。
+传统 Prefill 与 Decode 混跑在同一张卡上会产生严重的<strong>首字阻塞尾延迟（Decode Stall）</strong>：一个 $$32\text{k}$$ 提示词的 Prefill 会霸占整卡 Tensor Core 数百毫秒，打断同一集群里所有正在解码的生成请求。因此现代大模型服务（Mooncake、DistServe、vLLM Nixl、SGLang PD Disaggregation）普遍采用 <strong>PD 分离（Prefill–Decode Disaggregation）</strong>（图 10.1）：由专门的 P 节点算完首字后，把生成好的 KV Cache 通过高速网络推送至 D 节点接力解码。
 
 ![](assets/s4-02-serving-kv-comm-1.svg)
 
-*图 9.1　PD 分离与分层流水线化的 KV Cache 分布式传输架构*
+*图 10.1　PD 分离与分层流水线化的 KV Cache 分布式传输架构*
 
 围绕这笔海量的跨机 KV Cache 搬运开销，核心优化手段包括五项：
 
@@ -54,13 +67,13 @@ Agentic RL 的 Multi-Turn Rollout 极其适合结合 <strong>Mooncake / SGLang H
 
 {% endhint %}
 
-## 核心问题 I5：Continuous Batching 冲击与 vLLM vs SGLang 剖析
+## 连续批处理的双刃剑：vLLM 与 SGLang 在 RL 中的暗战
 
 ### Continuous Batching 引入 RL 训练会引发哪四大问题？
 
 在传统固定离线推理服务中，<strong>Continuous Batching（Iteration-Level Scheduling）</strong> 是压榨吞吐的绝对主力——每解码完 1 步就动态踢出已完成请求、立即插入新到达请求。然而当把它原封不动塞进需要严谨数学收敛性的 <strong>RL Rollout</strong> 循环里时，却会撞上四个棘手难题：
 
-1.  <strong>Batch Invariance 破坏与 MoE 训推分布偏移（最隐蔽的算法毒药）</strong>：随着每一轮迭代里不同请求不断加入和退出，每步前向传播的真实批大小 $$B_{\text{step}}$$ 在剧烈跳跃（例如这一步 $$B=43$$，下两步变成 $$B=19$$）。在 CUDA GEMM/Attention Split-K 并行归约树下，<strong>改变 Batch Size 会改写浮点累加顺序，引发 logits 毫秒级微小漂移</strong>；遇上 MoE 模型直接造成路由翻转，令 $$\pi_{\text{infer}} \neq \pi_{\text{train}}$$ 剧烈震荡（第 11 章专门拆解该物理根源！）；
+1.  <strong>Batch Invariance 破坏与 MoE 训推分布偏移（最隐蔽的算法毒药）</strong>：随着每一轮迭代里不同请求不断加入和退出，每步前向传播的真实批大小 $$B_{\text{step}}$$ 在剧烈跳跃（例如这一步 $$B=43$$，下两步变成 $$B=19$$）。在 CUDA GEMM/Attention Split-K 并行归约树下，<strong>改变 Batch Size 会改写浮点累加顺序，引发 logits 毫秒级微小漂移</strong>；遇上 MoE 模型直接造成路由翻转，令 $$\pi_{\text{infer}} \neq \pi_{\text{train}}$$ 剧烈震荡（第 12 章第 12.1节专门拆解该物理根源！）；
 
 2.  <strong>长尾 OOM 抢占与重算雪崩</strong>：GRPO 常需为每个 Prompt 同时生成 $$G=8\sim 64$$ 条最长可达 $$32\text{k}$$ 的思维链。在 Continuous Batching 激进接纳新请求的驱动下，KV 显存池常常被初期短请求迅速填满；随着几条长思考分支步步拉长，池子瞬间枯竭并触发频繁的 <strong>Preemption（抢占踢出与全部 Recompute）</strong>，严重拖垮有效吞吐；
 
@@ -72,11 +85,11 @@ Agentic RL 的 Multi-Turn Rollout 极其适合结合 <strong>Mooncake / SGLang H
 
 ![](assets/s4-02-serving-kv-comm-2.svg)
 
-*图 9.2　vLLM PagedAttention 块表复用与 SGLang RadixAttention 前缀树在 GRPO/Agentic RL 中的对比*
+*图 10.2　vLLM PagedAttention 块表复用与 SGLang RadixAttention 前缀树在 GRPO/Agentic RL 中的对比*
 
-表 9.1 从内核设计到 RL 训练工程接口全面对比当前两大主流推理引擎：
+表 10.1 从内核设计到 RL 训练工程接口全面对比当前两大主流推理引擎：
 
-**表 9.1　vLLM 与 SGLang 核心技术差异及 RL 训练支持维度全景对比**
+**表 10.1　vLLM 与 SGLang 核心技术差异及 RL 训练支持维度全景对比**
 
 | 核心维度 | vLLM（V1 架构） | SGLang |
 | :--- | :--- | :--- |
@@ -86,9 +99,9 @@ Agentic RL 的 Multi-Turn Rollout 极其适合结合 <strong>Mooncake / SGLang H
 | RL 权重同步与状态接口 | 提供成熟 `sleep(level=1/2)` / `wake_up` 共卡显存交换、`collective_rpc` 与 Torch 分布式广播 | 提供 `/update_weights_from_tensor`（<strong>CUDA IPC 零拷贝瞬间更新</strong>）、`/pause_generation`、`/abort_request` 原生部分回滚及 `sgl-router` 路由 |
 | MoE / 确定性 / 生态成熟度 | 社区生态最庞大、兼容性最好（VeRL/TRL/OpenRLHF 首选默认底座之一），FP8/V1 支持完善 | <strong>DeepSeek 系列 / Wide-EP / DeepEP / TBO（双微批重叠）/ 确定性模式</strong> 与 `slime` / `AReaL` 深度共生 |
 
-## 核心问题 I6：如何观测推理与训练期的真实利用率与 KV 利用率？
+## 破除 100% 假象：怎么看推理和训练期真正的 GPU 与 KV 利用率？
 
-工程师在看板前最常犯的错误，就是盯着 `nvidia-smi` 上跳动的 <strong>`GPU-Util: 100%` 便误以为系统算力吃满了</strong>。事实上，`nvidia-smi` 的 `GPU-Util` 仅仅表示<strong>过去采样窗口内是否存在至少一个 CUDA Kernel 正在运行</strong>——就算只有一个极度低效的 1-thread Kernel 在搬内存，它也会显示 `100%`！正确诊断 RL 集群利用率必须将 <strong>Rollout 推理期</strong>与 <strong>Training 训练期</strong>彻底拆开。
+工程师在看板前最常犯的错误，就是盯着 `nvidia-smi` 上跳动的 <strong>`GPU-Util: 100%` 便误以为系统算力吃满了</strong>。如果把 GPU 比作一间大厨房，`nvidia-smi` 的 `GPU-Util` 就像门口装的一只“灯亮没亮”传感器：只要厨师哪怕只拿一根筷子慢悠悠搅一锅汤，门口灯也照样显示 `100%` 正在营业！事实上它仅代表<strong>过去采样窗口内是否存在至少一个 CUDA Kernel 在运行</strong>——正确诊断 RL 集群利用率必须将 <strong>Rollout 推理期</strong>与 <strong>Training 训练期</strong>彻底拆开。
 
 ### 第一部分：vLLM / SGLang Rollout 推理期的利用率怎么看？
 

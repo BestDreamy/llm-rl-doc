@@ -18,7 +18,7 @@
 \toprule
 阶段 & 核心主题 & 建议时长 \\
 \midrule
-0. 数学与 RL 基石 & 信息论、KL/MLE、MC/IS、Actor-Critic、Reward 与探索 & 2 周 \\
+0. 直观入门与数学基石 & 四阶段全景与手算直觉、KL/MLE、MC/IS、Actor-Critic、Reward & 2--3 周 \\
 1. 偏好对齐与蒸馏 & DPO 隐式奖励与 Reward Hacking、On-Policy Distillation & 1 周 \\
 2. 策略优化算法族 $\star$ & PPO/GRPO 核心机制、Dr.GRPO/DAPO/GSPO/CISPO/SAPO/DPPO/MaxRL/SimKO & 2--3 周 \\
 3. MoE RL 与推理边界 & 训推不一致（R3/TIS/IcePop）、DeepSeek R1$\to$V3.2/V4、ProRL 边界 Scaling & 2 周 \\
@@ -32,7 +32,8 @@
 $\star$ 第 2 阶段（策略优化算法族）与第 5 阶段（分布式与异步 Infra）构成 LLM RL 算法—系统协同设计（Co-design）的两大支柱：算法中的每一个剪裁、掩码与散度约束，往往直接对应底层推理/训练引擎之间的数值偏差、显存布局与长尾调度瓶颈。
 
 \mainmatter
-\part{数学基础与强化学习基石}
+\part{直观入门、数学基础与强化学习基石}
+\include{chapters/s0-00-intro-rl-intuition}
 \include{chapters/s0-01-math-pg}
 \include{chapters/s0-02-reward-exploration}
 

@@ -13,7 +13,9 @@
 
 {% endhint %}
 
-在确立了概率度量与策略梯度基石后，本章聚焦大模型强化学习最核心的两个基准算法：<strong>PPO（Proximal Policy Optimization）</strong>与 <strong>GRPO（Group Relative Policy Optimization）</strong>。工程实践中，几乎所有现代推理与对齐优化器（DAPO、GSPO、CISPO、DPPO、AReaL）都是在修改这两者的 Advantage 归一化、Clipping 边界或 KL 项。因此，把 PPO 和 GRPO 的每一项数学符号拆透，是读懂后续所有前沿算法的必经之路。
+想象一个经典工程难题：你想用强化学习提升 72B 大模型的数学解题水平，照着教科书搭好 PPO，一开机显存直接炸穿——因为光是为了给模型当“教练”打基线分，你就得再塞进一个 72B 的 Critic 网络！2024 年底，DeepSeek 团队问了一个极具魄力的问题：<strong>“既然每道数学题我都让模型自己做 $$G$$ 遍草稿，直接拿这 $$G$$ 遍的平均分当基线不就行了？干嘛还要花一倍显存养那个昂贵的 Critic 教练？”</strong>——GRPO 就此诞生，并彻底点燃了推理大模型的开源狂潮。
+
+今天业界几乎所有前沿推理优化器（Dr.GRPO、DAPO、GSPO、CISPO、DPPO、AReaL），追根溯源都是在修改 PPO 与 GRPO 中的四个拧巴零件：<strong>怎么减基线与除标准差、怎么取 `min` 划安全栏杆、还要不要牵着 KL 安全绳、以及四个关键超参数怎么拨</strong>。本章把这两个基准算法的每一颗螺丝拆给你看。
 
 ## Advantage 估计：从 PPO 的 GAE 到 GRPO 组相对优势
 
@@ -33,6 +35,17 @@ $$
 
 在标准单轮 LLM RLHF 中，常取 $$\gamma = 1$$（无时间折扣，避免偏向过短回答）、$$\lambda \in [0.95, 1.0]$$；中间 token 的瞬时奖励 $$r_t$$ 仅为可选的逐 token KL 惩罚 $$-\beta \log\frac{\pi_\theta}{\pi_{\text{ref}}}$$，而主任务奖励 $$R(x, y)$$ 仅在终局 EOS token 处给出。此外，工程上通常会对整个 mini-batch 内的 $$\hat{A}_t$$ 再做一次全局白化（Whiten：减均值除标准差）以稳定梯度尺度。
 
+{% hint style="warning" %}
+**直觉解码：看懂 TD 残差 $$\delta_t$$ 和 GAE 滑块 $$\lambda$$**
+
+把 Critic $$V_\phi(s_t)$$ 想象成考场边紧盯草稿纸的阅卷教练：
+
+  - <strong>$$\delta_t$$ 是每写一个词产生的“瞬时惊喜度”</strong>：看到第 $$t$$ 步时教练原本觉得你这题能拿 $$0.60$$ 分（$$V(s_t)=0.60$$）；等你顺手写下一个漂亮的辅助线词 $$y_t$$ 来到第 $$t+1$$ 步，教练眼睛一亮把预期调高到 $$0.75$$ 分（$$V(s_{t+1})=0.75$$），多出来的 $$+0.15$$ 就是 $$\delta_t$$！
+
+  - <strong>$$\lambda$$ 是“信眼前估算还是信最终交卷总分”的调节滑块</strong>：取 $$\lambda=0$$ 时，只信教练刚给的眼前这 $$+0.15$$，稳重但万一教练看走眼就全偏（高偏差）；取 $$\lambda=1$$ 时，把从头到尾每一步的 $$\delta$$ 加起来，前一项的 $$+V(s_{t+1})$$ 和后一项的 $$-V(s_{t+1})$$ 互相消掉，恰好退化成“最终交卷总分 $$R$$ 减起点预期 $$V(s_t)$$”，准但随机性极大（高方差）；工程取 $$\lambda=0.95$$，把后面第 $$l$$ 步的惊喜度按 $$0.95^l$$ 缓缓打折累加，既享用了终局真相又驯服了抖动！
+
+{% endhint %}
+
 ### GRPO 中的组相对优势：为什么要减 Baseline，一定要除以 std 吗？
 
 GRPO 彻底移除了庞大的 Critic 网络 $$V_\phi$$。针对同一个提示词 $$x$$，利用旧策略 $$\pi_{\theta_{\text{old}}}$$ 采样一组共 $$G$$ 个回答 $$\{y^{(1)}, \dots, y^{(G)}\}$$，拿到各自的终局奖励 $$\{R_1, \dots, R_G\}$$ 后，标准 GRPO 将第 $$i$$ 条回答内所有 token 的优势统一定义为组内 Z-score：
@@ -45,7 +58,7 @@ $$
 
 1.  <strong>为什么要减去 Baseline（组均值 $$\bar{R}$$）？</strong>
 
-      如第 1.3节所证，减去只依赖于状态/Prompt $$x$$ 的均值在数学期望上<strong>严格无偏</strong>（$$\mathbb{E}[b(x)\nabla \log \pi_\theta] = 0$$），却把梯度方差压低了一个数量级。如果不减均值、直接用绝对奖励（比如格式奖 +0.1、正确奖 +1.0 全为正数），那么组内最差的回答也会获得正梯度，模型会把宝贵的概率质量分给低质输出；减去组均值后，<strong>高于平均分的路径被增强，低于平均分的路径被压制</strong>，形成组内优胜劣汰竞争。
+      如第 2.3节所证，减去只依赖于状态/Prompt $$x$$ 的均值在数学期望上<strong>严格无偏</strong>（$$\mathbb{E}[b(x)\nabla \log \pi_\theta] = 0$$），却把梯度方差压低了一个数量级。如果不减均值、直接用绝对奖励（比如格式奖 +0.1、正确奖 +1.0 全为正数），那么组内最差的回答也会获得正梯度，模型会把宝贵的概率质量分给低质输出；减去组均值后，<strong>高于平均分的路径被增强，低于平均分的路径被压制</strong>，形成组内优胜劣汰竞争。
 
 2.  <strong>一定要除以 `std` 吗？——不一定，甚至往往有副作用！</strong>
 
@@ -86,11 +99,11 @@ $$
 
 很多初学者会误以为“只要把 $$r_t$$ 直接写进 $$\operatorname{clip}(r_t, 1-\epsilon, 1+\epsilon)\hat{A}_t$$ 就行了，为什么要多此一举套一个 $$\min$$？”<strong>答案的关键在于：只有套上 $$\min$$，才能构成真实回报的悲观下界（Pessimistic Lower Bound），做到“好动作别涨太猛，但若已经涨过头又被发现是坏动作时必须坚决打压回来”！</strong>
 
-我们按 $$\hat{A}_t$$ 的符号和 $$r_t$$ 所在区间做完整的四象限分析（图 4.1）：
+我们按 $$\hat{A}_t$$ 的符号和 $$r_t$$ 所在区间做完整的四象限分析（图 5.1）：
 
 ![](assets/s2-01-ppo-grpo-1.svg)
 
-*图 4.1　PPO 取 $$\min$$ 的四象限分段行为：仅限制“继续朝激励方向越界”，绝不放过“已经越界偏离的错误动作”*
+*图 5.1　PPO 取 $$\min$$ 的四象限分段行为：仅限制“继续朝激励方向越界”，绝不放过“已经越界偏离的错误动作”*
 
 | 优势符号 | 比率区间 | 未裁剪值 $$r_t \hat{A}$$ | 裁剪项 $$\operatorname{clip}(r_t)\hat{A}$$ | $$\min$$ 选中结果与工程意义 |
 | :--- | :--- | :--- | :--- | :--- |
@@ -101,18 +114,29 @@ $$
 
 如果不小心去掉了 $$\min$$、只保留 $$\operatorname{clip}(r_t)\hat{A}_t$$：在 $$\hat{A}_t > 0$$ 且 $$r_t < 1-\epsilon$$（或 $$\hat{A}_t < 0$$ 且 $$r_t > 1+\epsilon$$）时，一旦模型在多步更新中偏离到错误一侧，梯度反而被卡死为 0，模型永远无法自我纠正！
 
+{% hint style="warning" %}
+**直觉解码：拿笔带入 $$r_t = 1.5$$，秒懂为什么 $$\min$$ 会“放走坏动作、拦住好动作”**
+
+设定裁剪区间为 $$[0.8, 1.2]$$（即 $$\epsilon = 0.2$$），假设某个词目前的概率已经暴涨到旧模型的 $$1.5$$ 倍（$$r_t = 1.5 > 1.2$$），分别看两种命运：
+
+  - <strong>情景 1（它是好词，$$\hat{A}=+1.0$$）</strong>：未裁剪项 $$r_t \hat{A} = +1.5$$，裁剪项 $$\operatorname{clip}(1.5)\hat{A} = +1.2$$。$$\min(+1.5, +1.2)$$ 挑中常数 $$\mathbf{+1.2}$$——既然好词已经涨过 $$20\%$$ 安全线了，梯度立刻变成 $$0$$，<strong>叫它适可而止，别把所有概率全吸干！</strong>
+
+  - <strong>情景 2（它是坏词，$$\hat{A}=-1.0$$）</strong>：未裁剪项 $$r_t \hat{A} = -1.5$$，裁剪项 $$\operatorname{clip}(1.5)\hat{A} = -1.2$$。注意负数大小比较：$$\mathbf{-1.5 < -1.2}$$！于是 $$\min(-1.5, -1.2)$$ 坚定地选中了<strong>未被裁剪的 $$-1.5$$</strong>——既然你是个坏词还敢逆势偷涨到 $$1.5$$ 倍，门都没有！不仅不截断，还保留完整梯度全力一巴掌拍回来！（反观如果当年傻傻没写 $$\min$$ 只写了 $$\operatorname{clip}$$，就会选中 $$-1.2$$ 把梯度冻死成 $$0$$，彻底放纵坏词赖在 $$1.5$$ 倍位置上！）
+
+{% endhint %}
+
 ### 如果不 Clip 会发生什么？以及 CISPO 的做法
 
 <strong>如果不 Clip（纯无约束策略梯度 / REINFORCE with IS）</strong>：
 当复用同一批 Rollout 做多轮更新（$$\mu > 1$$）或遭遇异步/训推不一致时，个别低概率探索 token 的 $$r_t(\theta)$$ 可飙升至数十甚至上百。这会引发三连崩溃：（1）状态访问分布近似 $$\rho^{\pi_\theta}(s) \approx \rho^{\pi_{\text{old}}}(s)$$ 失效，一阶梯度方向不再保证性能单调提升；（2）大梯度步长直接打坏主干表示，模型迅速输出乱码或重复循环；（3）在极罕见高回报样本上步子迈得过大，瞬间把熵压到接近 0。
 
-<strong>CISPO（Clipped Importance Sampling Policy Optimization，MiniMax-M1）</strong>则指出了标准 PPO Clip 的另一面缺陷：<strong>当 $$r_t > 1+\epsilon$$ 且 $$\hat{A}>0$$ 时，PPO 直接把该 token 的梯度清零（等价于丢弃样本）</strong>。而在长推理链中，恰恰是 `"Wait"`、`"However"`、`"Therefore"` 这类罕见高熵分叉词最容易瞬间涨过 $$1+\epsilon$$！CISPO 的改进非常精妙：它对 IS 权重套用<strong>停止梯度（Stop-Gradient）后的截断</strong>，再乘回 $$\log \pi_\theta$$：
+<strong>CISPO（Clipped Importance Sampling Policy Optimization，MiniMax-M1）</strong>则指出了标准 PPO Clip 的另一面缺陷：<strong>当 $$r_t > 1+\epsilon$$ 且 $$\hat{A}>0$$ 时，PPO 直接把该 token 的梯度清零（等价于丢弃样本）</strong>。而在长推理链中，恰恰是 `"Wait"`、`"However"`、`"Therefore"` 这类罕见高熵分叉词最容易瞬间涨过 $$1+\epsilon$$！CISPO 的改进非常精妙：它对 IS 权重套用<strong>停止梯度（Stop-Gradient，$$\operatorname{sg}(\cdot)$$，对应 PyTorch 里的 `.detach()`）后的截断</strong>，把系数变成一颗没有导数的纯常数贴在外面，再乘回 $$\log \pi_\theta$$：
 
 $$
 \mathcal{L}_{\text{CISPO}}(\theta) = \mathbb{E}\left[ \operatorname{sg}\Big( \operatorname{clip}\big(r_t(\theta),\, 1-\epsilon_{\text{low}},\, 1+\epsilon_{\text{high}}\big) \Big) \cdot \hat{A}_t \cdot \log \pi_\theta(y_t \mid s_t) \right]
 $$
 
-如此一来，<strong>所有 token 即使超出了 $$[1-\epsilon_{\text{low}}, 1+\epsilon_{\text{high}}]$$ 依然保留非零梯度 $$\nabla_\theta \log \pi_\theta$$</strong>，只是其缩放系数被安全地锁在上下界之内不会爆炸（详见第 5.2节）。
+如此一来，<strong>所有 token 即使超出了 $$[1-\epsilon_{\text{low}}, 1+\epsilon_{\text{high}}]$$ 依然保留非零梯度 $$\nabla_\theta \log \pi_\theta$$</strong>，只是外头那个放大倍数被安全封顶在 $$1+\epsilon_{\text{high}}$$ 不会爆炸（详见第 6.2节）。
 
 ## GRPO 中的 KL 散度：作用、计算与 DAPO/GSPO 为何去掉它
 
@@ -124,7 +148,7 @@ $$
 \mathcal{L}_{\text{GRPO}}(\theta) = \mathcal{L}_{\text{surrogate}}(\theta) - \beta \, D_{\mathrm{KL}}(\pi_\theta \parallel \pi_{\text{ref}})
 $$
 
-其中 $$D_{\mathrm{KL}}(\pi_\theta \parallel \pi_{\text{ref}})$$ 使用第 1.1节的 Schulman 无偏非负 $$k_3$$ 估计量：
+其中 $$D_{\mathrm{KL}}(\pi_\theta \parallel \pi_{\text{ref}})$$ 使用第 2.1节的 Schulman 无偏非负 $$k_3$$ 估计量：
 
 $$
 \hat{D}_{\text{KL}}^{(k_3)}(y_t) = \frac{\pi_{\text{ref}}(y_t \mid s_t)}{\pi_\theta(y_t \mid s_t)} - \log \frac{\pi_{\text{ref}}(y_t \mid s_t)}{\pi_\theta(y_t \mid s_t)} - 1 \;\ge\; 0
@@ -142,7 +166,7 @@ $$
 
 3.  <strong>PPO/GSPO 自身的 Clipping（或散度掩码）已足以限制单步更新幅度</strong>：只要保证每一步相对于 $$\pi_{\theta_{\text{old}}}$$ 不迈大步（局部信任域），策略就能稳健演化，不需要全局死锚定在几千步前的 $$\pi_{\text{ref}}$$ 上。
 
-4.  <strong>极其可观的系统显存与算力红利</strong>：去掉 $$\pi_{\text{ref}}$$ 意味着训练期<strong>少加载一整个大模型权重、少跑一遍长序列 Prefill/Forward 计算</strong>（显存与单步前向耗时直接显著下降，见第 8.1节）。
+4.  <strong>极其可观的系统显存与算力红利</strong>：去掉 $$\pi_{\text{ref}}$$ 意味着训练期<strong>少加载一整个大模型权重、少跑一遍长序列 Prefill/Forward 计算</strong>（显存与单步前向耗时直接显著下降，见第 9.1节）。
 
 {% hint style="danger" %}
 **常见误区**
@@ -153,11 +177,11 @@ $$
 
 ## RL 核心超参数设置原则
 
-在实际部署 GRPO / PPO 训练时（图 4.2），四个最关键的超参数直接决定收敛速度、稳定性与显存开销：
+在实际部署 GRPO / PPO 训练时（图 5.2），四个最关键的超参数直接决定收敛速度、稳定性与显存开销：
 
 ![](assets/s2-01-ppo-grpo-2.svg)
 
-*图 4.2　PPO（四模型协同 + GAE）与 GRPO（Critic-Free 组内相对对比）训练架构与算力开销对比*
+*图 5.2　PPO（四模型协同 + GAE）与 GRPO（Critic-Free 组内相对对比）训练架构与算力开销对比*
 
 | 超参数 | 典型经验范围 | 设定权衡与诊断信号 |
 | :--- | :--- | :--- |
@@ -169,7 +193,7 @@ $$
 {% hint style="success" %}
 **和系统与工程的联系**
 
-<strong>关于全局 Batch Loss 聚合的一个隐蔽工程 Bug（预览A9）</strong>：在多卡分布式计算 PPO/GRPO 的 token 级平均损失时，由于每张卡上的有效响应 token 数（$$\sum m_t$$）各不相同（变长序列），如果框架把每张卡局部平均后的 Loss 直接交由 DDP/FSDP 做自动全局均值，就会引入“短序列所在卡的每个 token 权重远高于长序列卡”的长度偏差；而如果在手动跨卡 All-Reduce 汇总总 token 数的代码路径外又多调了一次 All-Reduce，就会直接缩放有效学习率并破坏与 Adam Weight Decay / 梯度裁剪的耦合平衡（第 10.2节将给出完整数学推导）。
+<strong>关于全局 Batch Loss 聚合的一个隐蔽工程 Bug（预览A9）</strong>：在多卡分布式计算 PPO/GRPO 的 token 级平均损失时，由于每张卡上的有效响应 token 数（$$\sum m_t$$）各不相同（变长序列），如果框架把每张卡局部平均后的 Loss 直接交由 DDP/FSDP 做自动全局均值，就会引入“短序列所在卡的每个 token 权重远高于长序列卡”的长度偏差；而如果在手动跨卡 All-Reduce 汇总总 token 数的代码路径外又多调了一次 All-Reduce，就会直接缩放有效学习率并破坏与 Adam Weight Decay / 梯度裁剪的耦合平衡（第 11.2节将给出完整数学推导）。
 
 {% endhint %}
 

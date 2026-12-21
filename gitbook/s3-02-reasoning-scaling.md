@@ -13,15 +13,15 @@
 
 在经历了 PPO/GRPO 配方普及与 MoE 训推对齐后，研究者面对一个更加本质的哲学与科学拷问：<strong>推理能力究竟是在后训练 RL 中“横空出世”的，还是早已蛰伏于预训练底座之中？当我们持续把 RL 训上千步甚至上万步时，模型到底是在提高“第一枪命中率（$$\text{pass@}1$$）”，还是真能解锁底座即使采样一万次也绝对解不出的全新难题（$$\text{pass@}k$$ 边界突破）？</strong>
 
-## 核心问题 A18：推理能力到底是在哪个训练阶段产生的？
+## 追本溯源：推理能力到底是在哪个训练阶段诞生的？
 
-回答“LLM 推理能力在哪个阶段产生”，绝不能用单一阶段概括——工程与消融实验清晰表明，现代推理模型的能力是<strong>四阶段接力塑形（Four-Stage Funnel）</strong>的结果，每一阶段承担不可替代的职能（图 7.1 与表 7.1）。
+回答“LLM 推理能力在哪个阶段产生”，绝不能用单一阶段概括——工程与消融实验清晰表明，现代推理模型的能力是<strong>四阶段接力塑形（Four-Stage Funnel）</strong>的结果，每一阶段承担不可替代的职能（图 8.1 与表 8.1）。
 
 ![](assets/s3-02-reasoning-scaling-1.svg)
 
-*图 7.1　大语言模型推理能力产生的四阶段接力漏斗*
+*图 8.1　大语言模型推理能力产生的四阶段接力漏斗*
 
-**表 7.1　四大训练阶段对 LLM 推理能力的具体贡献与可替代性分析**
+**表 8.1　四大训练阶段对 LLM 推理能力的具体贡献与可替代性分析**
 
 | 训练阶段 | 赋予的核心能力 | 代表性实证现象 | 若缺失该阶段会怎样 |
 | :--- | :--- | :--- | :--- |
@@ -48,15 +48,15 @@
 
 {% endhint %}
 
-## 核心问题 A15：RL 能否拓展 LLM 的能力边界？
+## 尖峰对决：RL 只是“圈出老本”，还是能真拓宽能力边界？
 
-这是 2025–2026 年 RLVR 领域最核心的理论交锋。讨论“能否拓展能力边界（Expand Reasoning Capability Boundary）”之前，必须先严格锚定度量指标——<strong>$$\text{pass@}k$$ 曲线与新颖路径发现能力（Creativity / Exploration Beyond Base）</strong>：
+这是 2025–2026 年 RLVR 领域最核心、也最容易吵翻天的理论交锋。有人嘲讽 RL“根本没教模型任何新知识，只是把本来就知道的答案抽出来”；也有人拿出数千步训练曲线反击说模型真的攻克了过去连蒙 256 次都零命中的难题。讨论之前，必须先统一衡量尺子——<strong>$$\text{pass@}k$$ 曲线与新颖路径发现能力</strong>：
 
 $$
 \text{pass@}k = 1 - \left( 1 - \hat{p}_{\text{correct}} \right)^k \quad \text{或无偏估计} \quad 1 - \frac{\binom{n-c}{k}}{\binom{n}{k}}
 $$
 
-其中 $$\text{pass@}1$$ 衡量<strong>单次推理可靠性（效率/锐化度）</strong>，而足够大 $$k$$（如 $$k=256$$ 或 $$1024$$）的 $$\text{pass@}k$$ 则近似刻画策略空间中<strong>可触达解的支撑集上限（Capability Boundary）</strong>。
+其中 $$\text{pass@}1$$ 衡量<strong>第一枪命中率（稳不稳）</strong>，而大 $$k$$（如 $$k=256$$）的 $$\text{pass@}k$$ 则代表<strong>拼命换多种做法试 $$k$$ 次，底座肚子里到底有没有装过这个解法（上限广度）</strong>。右边的无偏组合公式其实非常直观：假设给一道题共生成了 $$n=4$$ 份回答，其中有 $$c=1$$ 份做对（剩下 $$3$$ 份全错）；现在随机从中盲抽 $$k=2$$ 份交卷，全抽到错卷的抽法只有 $$\binom{3}{2}=3$$ 种，总抽法共有 $$\binom{4}{2}=6$$ 种，所以这 2 份里至少含 1 份正确答案的精确无偏概率就是 $$1 - 3/6 = \mathbf{50\%}$$（消除了小样本直接套 $$(1-c/n)^k$$ 带来的偏低估计误差）。
 
 ### 观点 A：锐化与引出假说（Elicitation / Sharpening View）
 
@@ -76,8 +76,21 @@ Yue 等人（2025，<em>Does RL Really Incentivize Reasoning Capacity in LLMs Be
 
 3.  <strong>环境真值交互驱动的新策略发现（Agentic Discovery）</strong>：纯文本数学题里模型只能和自己的先验对话；但在真实编译器/生物分子模拟器/代码执行器中，Agent 试错会不断从外界接收 <strong>Base 语料中从未包含的物理或系统规律状态转移</strong>，从而催生出类似 AlphaGo “第 37 手”的超分布策略迁移。
 
+{% hint style="warning" %}
+**直觉解码：拼乐高积木的“指数乘法”与 ProRL 的“橡皮筋松绑术”**
+
+上面两派争论可以用一句话拉平：
+
+  - <strong>为什么短 RL 像“挑水缸”</strong>？如果基地本来有 100 根思路，短周期 RL 只把命中率最高的那 3 根打磨成 90 分，另外 97 根慢慢忘掉，自然 $$k=1$$ 爆表、$$k=256$$ 被老模型反超；
+
+  - <strong>为什么长 RL 真能造新能力</strong>？想象一道需要连续扣准 $$5$$ 块乐高积木的奥赛大题，Base 每块积木单独只有 $$10\%$$ 概率扣对，5 块全对的概率只有 $$0.1^5 = \mathbf{0.001\%}$$（一辈子都碰不上一回，妥妥在能力圈之外）；而如果把 5 种单项能力分别训到 $$80\%$$ 稳度，连扣 5 块的概率一下子暴涨 $$32\,800$$ 倍来到 $$0.8^5 = \mathbf{32.8\%}$$——过去永远解不出的题今天十几遍就搞定！
+
+  - <strong>那为什么普通 GRPO 训到 800 步自己就不动了</strong>？因为公式里死绑着一根栓在老起点 $$\pi_{\text{init}}$$ 上的<strong>橡皮筋（KL 惩罚）</strong>：走得越远，橡皮筋往回拽的力道越大，跑到 800 步时往前探索的力气正好被橡皮筋抵消光！ProRL 的高明之处就是每隔一阵就“把钉子拔出来重新钉在当前位置”（Reference Reset）——安全绳依然在、不会发疯乱说话，却再也不会被几千步前的老锚点死死勒死！
+
+{% endhint %}
+
 {% hint style="info" %}
-**案例：短周期 RL 锐化 vs 组合深度能力边界突破算例**
+**案例：组合放大的真实数字演算（$$p=0.10 \to 0.75$$）**
 
 设 Base 模型解单步基础命题的概率为 $$p=0.10$$。面对一道需要将 4 步异构推导（如先几何代换、再不等式放缩、后归纳校验、最后边值特例排错）全部做对的奥赛题：
 
@@ -89,7 +102,7 @@ Yue 等人（2025，<em>Does RL Really Incentivize Reasoning Capacity in LLMs Be
 
 {% endhint %}
 
-## 核心问题 A16：结合 ProRL 谈谈如何 Scale RL 训练边界
+## 橡皮筋不断之术：ProRL 如何把 RL 稳定 Scale 到三千步以上？
 
 如果说 DeepSeek-V3.2 从系统和稳定化算子视角扩展了 MoE RL，那么 <strong>NVIDIA ProRL 与 ProRL v2</strong> 则系统剖析了<strong>如何在单模型上把 RL 优化过程持续推进至数千步（Prolonged RL）而不遭遇饱和天花板</strong>。传统 GRPO 往往训到 $$300\sim 800$$ 步即出现平台期，根源在于两大自我扼杀机制：
 
@@ -97,11 +110,11 @@ Yue 等人（2025，<em>Does RL Really Incentivize Reasoning Capacity in LLMs Be
 
 2.  <strong>探索熵坍缩与优化器惯性硬化</strong>：固定 $$\epsilon$$ 上界剪裁迅速榨干低概率分叉词；Adam 二阶矩动量积累及固定难度题目反复过拟合令策略彻底僵化。
 
-为此，ProRL / ProRL v2 给出了一套高度可复用的 <strong>Scaling RL 训练边界六维配方</strong>（图 7.2）：
+为此，ProRL / ProRL v2 给出了一套高度可复用的 <strong>Scaling RL 训练边界六维配方</strong>（图 8.2）：
 
 ![](assets/s3-02-reasoning-scaling-2.svg)
 
-*图 7.2　传统固定参考锚点 RL 与 ProRL 周期性重置 Reference Policy 对长程能力边界突破的差异示意*
+*图 8.2　传统固定参考锚点 RL 与 ProRL 周期性重置 Reference Policy 对长程能力边界突破的差异示意*
 
 1.  <strong>周期性 Reference Policy 与优化器状态重置（KL Reference Reset）</strong>：当监控到验证集性能停滞或 KL 值攀升逼近设定阈值时，将<strong>当前最新策略 $$\pi_\theta$$ 快照提升为全新的参考模型 $$\pi_{\text{ref}} \leftarrow \operatorname{stop\_grad}(\pi_\theta)$$</strong>，并同步清空 Adam 的一阶/二阶动量缓存（Optimizer State Reset）。这巧妙地把原本指向起点、随步数无限增大的全局刚性绳索，转化为只约束单周期局部平滑过渡的<strong>滑动信任域锚点</strong>，允许策略在不崩溃的前提下跨过多个分布盆地持续迁移！
 
@@ -113,7 +126,7 @@ Yue 等人（2025，<em>Does RL Really Incentivize Reasoning Capacity in LLMs Be
 
 5.  <strong>ProRL v2 精细长度调度（Scheduled Cosine Length Penalty）</strong>：长期 RL 极易学会“堆字数讨好难样本”的冗余习惯；ProRL v2 改用余弦曲线动态调节过长惩罚与软上限阈值，配合 REINFORCE++-baseline 稳健方差缩放与分段上下文渐进拓展（如 $$8\text{k} \to 16\text{k} \to 32\text{k}$$），在不损失短题效率的基础上释放极长程思考潜力。
 
-6.  <strong>与 Test-Time Scaling（验证器/多分支搜索）正向闭环</strong>：训练边界的提升不仅拉高 $$\text{pass@}1$$，还与测试期自洽投票/树搜索形成合力——当 RL 将新难题的底层命中率从 $$0\%$$ 提至 $$15\%$$ 时，测试期仅需 $$N=16\sim 32$$ 并发与 ORM/PRM 筛选即可将该类难题推进至 $$90\%+$$ 可用水平（这也是第 2 章 A6 探讨的 Training-Time 与 Test-Time 协同）。
+6.  <strong>与 Test-Time Scaling（验证器/多分支搜索）正向闭环</strong>：训练边界的提升不仅拉高 $$\text{pass@}1$$，还与测试期自洽投票/树搜索形成合力——当 RL 将新难题的底层命中率从 $$0\%$$ 提至 $$15\%$$ 时，测试期仅需 $$N=16\sim 32$$ 并发与 ORM/PRM 筛选即可将该类难题推进至 $$90\%+$$ 可用水平（这也是第 3 章第 3.2节探讨的 Training-Time 与 Test-Time 协同）。
 
 {% hint style="success" %}
 **动手试试：PyTorch / 训练循环伪代码实现 ProRL Reference Reset 看门狗**

@@ -13,7 +13,7 @@
 
 如果把同步 LLM RL 集群比作一队协同拉货的卡车：98 辆卡车 10 秒钟就跑完了全程，偏偏有 2 辆卡车因为遇到复杂数学归纳或外部工具沙盒卡死而跑了 150 秒——在同步栅栏（Sync Barrier）机制下，其余 98 辆卡车和全部重卡训练节点（Trainer）只能在终点线上熄火干等 140 秒。这就是让大规模 RL 集群算力利用率惨跌至 $$15\%\sim 30\%$$ 的最大头号公敌——<strong>Rollout 长尾问题</strong>。
 
-## 核心问题 I4：RL Rollout 长尾问题及其系统解法
+## 木桶最惨放大器：98 张卡为何常年在终点线上干等 2 张卡？
 
 ### 为什么 RL Rollout 的长尾比普通文本生成严重得多？
 
@@ -21,7 +21,7 @@
 
 1.  <strong>长度幂律分布与自我验证死循环</strong>：简单题 500 tokens 收工，极难题触发几十轮自我质疑与推导，一路打满到 `max_tokens = 32k / 64k`，单条时长拉开 $$60\times\sim 100\times$$ 差距；
 
-2.  <strong>GRPO 组内木桶最大化放大效应（Max-of-$$G$$ Order Statistics）</strong>：因为必须凑齐同一 Prompt 的 $$G$$ 条回答（如 $$G=16$$ 或 $$32$$）才能计算组内相对优势 $$\hat{A}_i$$，即便单条触发长尾的概率只有 $$5\%$$，一个 $$G=32$$ 的组里出现至少一条极慢长尾样本的概率也飙升到了 $$1 - 0.95^{32} \approx \mathbf{80.6\%}$$！
+2.  <strong>GRPO 组内木桶最大化放大效应（Max-of-$$G$$ Order Statistics）</strong>：因为必须凑齐同一 Prompt 的 $$G$$ 条回答（如 $$G=16$$ 或 $$32$$）才能计算组内相对优势 $$\hat{A}_i$$，即便单次踩中超长尾的概率只有 $$5\%$$（看似微不足道的小概率事件），把 $$32$$ 次尝试捆成一个必须齐头交卷的组时，全员幸免长尾的概率只剩 $$0.95^{32} \approx 19.4\%$$，于是至少撞上一条极慢长尾的概率骤然飙升至 $$1 - 0.95^{32} \approx \mathbf{80.6\%}$$！——几乎五分之四的训练步都会被那一两根“超级慢箭”死死绊住！
 
 3.  <strong>Agentic 外部沙盒交互波动</strong>：在编程或浏览器代理中，除了 LLM 自回归解码长度差异，还要叠加多轮环境延时——例如 `pytest` 测试超时、`pip install` 下载卡顿或网页请求阻塞 60 秒，进一步放大全批尾延迟。
 
@@ -29,9 +29,9 @@
 
 1.  <strong>Rollout 过采样与主动截断（Over-Provisioning / APRIL）</strong>：以 Kimi k1.5 与 `slime` 的 <strong>APRIL（Active Partial Rollouts）</strong> 为代表。若需要 32 个已完成的 Prompt，系统一次性向推理池下发 $$M=48\sim 64$$ 个请求；<strong>只要最快的那 32 个全部完成，立即向剩余 16 条尚未跑完的长尾发出 `/abort_request` 强行中止！</strong> 把未竟序列（连同已吐出的前缀 Token）存回数据缓冲池留待下一轮继续补完，既立刻消灭同步尾气，又保持绝大部分样本接近最新 On-Policy 策略；
 
-2.  <strong>可中断部分生成（Interruptible Partial Rollout）</strong>：以 <strong>AReaL</strong> 为代表，不设固定“本轮必须全部做完”的批次界限——Rollout 引擎持续流式吐样本，一旦 Trainer 更新权重，直接暂挂仍在途中的长轨迹、原地切到新权重再接着生成后半截（详见第 12.3 节）；
+2.  <strong>可中断部分生成（Interruptible Partial Rollout）</strong>：以 <strong>AReaL</strong> 为代表，不设固定“本轮必须全部做完”的批次界限——Rollout 引擎持续流式吐样本，一旦 Trainer 更新权重，直接暂挂仍在途中的长轨迹、原地切到新权重再接着生成后半截（详见第 13.3 节）；
 
-3.  <strong>全面或单步解耦异步训练（One-Step-Off / Full Async）</strong>：彻底拆开 Rollout GPU 池与 Trainer GPU 池，让推理集群永远满负载连续吞吐，无需原地干等 Trainer 反向传播与优化器更新（图 12.1）；
+3.  <strong>全面或单步解耦异步训练（One-Step-Off / Full Async）</strong>：彻底拆开 Rollout GPU 池与 Trainer GPU 池，让推理集群永远满负载连续吞吐，无需原地干等 Trainer 反向传播与优化器更新（图 13.1）；
 
 4.  <strong>算法长度塑形与早停（Overlong Shaping / Speculative Decoding）</strong>：DAPO 软惩罚惩罚拖沓无效重复，结合 <strong>MTP（Multi-Token Prediction）/ Eagle 投机采样</strong> 将长尾自回归单步解码速度翻倍 $$2\times\sim 2.5\times$$；
 
@@ -39,13 +39,13 @@
 
 ![](assets/s5-03-async-longtail-1.svg)
 
-*图 12.1　同步共卡长尾气泡、APRIL 主动截断与完全异步双池零气泡执行时序对比*
+*图 13.1　同步共卡长尾气泡、APRIL 主动截断与完全异步双池零气泡执行时序对比*
 
-## 核心问题 I8：主流异步 RL 框架与同步痛点消除
+## 拆掉红绿灯：主流异步 RL 框架如何消灭同步气泡？
 
 为消灭长尾阻塞与双向资源互等，开源和工业界涌现出多种形态的异步 RL 系统架构：
 
-  - <strong>AReaL（蚂蚁 InclusionAI）</strong>：纯异步生产者—消费者流水线架构。彻底拆除批同步栅栏，推理 Worker 与训练 Worker 在完全独立的 GPU 池持续并发运转；配合<strong>可中断部分生成（Interruptible Partial Rollout）</strong>、显式 <strong>Staleness 队列限流器</strong>，以及第 5 章介绍的算法侧 <strong>Decoupled PPO（解耦近端锚点）</strong>，可在数百卡集群上跑出接近线性的近 $$2.8\times\sim 3\times$$ 吞吐增益；
+  - <strong>AReaL（蚂蚁 InclusionAI）</strong>：纯异步生产者—消费者流水线架构。彻底拆除批同步栅栏，推理 Worker 与训练 Worker 在完全独立的 GPU 池持续并发运转；配合<strong>可中断部分生成（Interruptible Partial Rollout）</strong>、显式 <strong>Staleness 队列限流器</strong>，以及第 6 章（第 6.4节）介绍的算法侧 <strong>Decoupled PPO（解耦近端锚点）</strong>，可在数百卡集群上跑出接近线性的近 $$2.8\times\sim 3\times$$ 吞吐增益；
 
   - <strong>slime / Miles（清华 THUDM）</strong>：基于 `SGLang + sgl-router + Data Buffer + Megatron-LM` 构建的工业混合体系。既支持零余闲共卡同步模式，又支持按任意 GPU 比例（如 3:1）水平扩容的<strong>异步分离模式与 APRIL 主动部分生成</strong>，特别针对千亿 MoE 与多轮 Agentic RL 做了端到端极致适配；
 
@@ -63,13 +63,13 @@
 
 3.  <strong>异构资源黄金配比受阻（Rigid Hardware Ratio）</strong>：同步共卡强制要求用完全一样的 8 卡集群兼职高算力重反传和高 KV 显存推理；解耦异步后，可以用性价比高的大显存推理卡池（如 H20 / 量化 FP8 池）专门扩充 Rollout 吞吐，后端仅保留少量高互联 H100/B200 专用作 Megatron Trainer！
 
-## 核心问题 I9：Partial Rollout 是否保存旧策略的 KV Cache？
+## 流派大碰撞：Partial Rollout 换权重时，老 KV Cache 到底留不留？
 
-这是一道精准检验是否读过前沿异步 RL 架构设计与源码的深水区高频题！答案并不唯一，业界事实上存在<strong>截然对立的两大技术流派（图 12.2）</strong>：
+这是一道精准检验是否读过前沿异步 RL 架构设计与源码的深水区高频题！答案并不唯一，业界事实上存在<strong>截然对立的两大技术流派（图 13.2）</strong>：
 
 ![](assets/s5-03-async-longtail-2.svg)
 
-*图 12.2　Partial Rollout 跨策略版本接力生成时对旧 KV Cache 的两种核心处置派别*
+*图 13.2　Partial Rollout 跨策略版本接力生成时对旧 KV Cache 的两种核心处置派别*
 
 1.  <strong>主流清晰派（AReaL 与 slime APRIL）：明确“不保存 / 显式丢弃”旧 KV Cache，采用新权重快速 Re-prefill！</strong>
 
@@ -85,7 +85,7 @@
 
       - 这种做法在低学习率、极小版本跨度（步差 $$\tau \le 1\sim 2$$，模型各层特征空间漂移微弱）时可将总体吞吐推至同步方案的 $$2\times$$ 左右；但若在异步积压极大（$$\tau \gg 5$$）或长多轮 Agent 场景下强行混合相隔数步的异构 KV 张量，则会额外引爆分布偏差。
 
-## 核心问题 I14：Full Async Staleness 怎么看，训练时大概是多少？
+## 给异步装上时速表：Full Async Staleness 怎么量、控制在多少最稳？
 
 放开全异步解耦后，推理侧生产轨迹所用的策略版本号 $$v_{\text{rollout}}$$ 必然落后于训练侧即将消费该样本时的策略版本号 $$v_{\text{train}}$$——两者的代差即是 <strong>Staleness（策略陈旧度）</strong>。如何科学观测并把控这个指标，是异步 RL 不翻车的核心舵盘。
 
@@ -101,6 +101,8 @@
 \bar{\tau}_{\text{token}} = \frac{1}{\sum m_t} \sum_t m_t \left( v_{\text{train}} - v_{\text{gen}}(y_t) \right)
 $$
 
+            公式很简单：假如现在训练版本来到 $$v_{\text{train}}=14$$，某条 $$1000$$ 字长的回答前半截 $$500$$ 字由老权重 $$v=10$$ 写出（落后 $$4$$ 步），暂停升级后半截 $$500$$ 字改由较新权重 $$v=12$$ 续写（落后 $$2$$ 步），加权平均值就是 $$\bar{\tau}_{\text{token}} = \frac{500\times 4 + 500\times 2}{1000} = \mathbf{3.0}$$ 步——比简单记一个整条起止版本精确得多！
+
 2.  <strong>真实概率分布漂移维度（Distribution-Shift Metrics，比单纯看步数差更本质！）</strong>：
 
       同样是滞后 3 个 step，学习率设 $$10^{-6}$$ 时策略几乎没动，学习率设 $$5\times 10^{-5}$$ 或刚完成大 Batch Update 时分布却已经面目全非！因此必须严密监测：
@@ -111,9 +113,9 @@ $$
 
 ### 工程实战中，训练时的 Staleness 大概是多少？
 
-不同框架拓扑与算法防护下，生产级 RL 训练的安全 Staleness 典型区间如下（表 12.1）：
+不同框架拓扑与算法防护下，生产级 RL 训练的安全 Staleness 典型区间如下（表 13.1）：
 
-**表 12.1　不同 RL 同步/异步范式下的典型 Staleness 数值区间与稳态边界**
+**表 13.1　不同 RL 同步/异步范式下的典型 Staleness 数值区间与稳态边界**
 
 | 训练范式 | 典型 `staleness/mean` | 最大 `staleness/max` | 算法兜底要求与工程规律 |
 | :--- | :--- | :--- | :--- |

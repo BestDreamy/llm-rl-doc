@@ -19,6 +19,7 @@ BOXES = {
     "engineering": ("success", "和系统与工程的联系"),
     "agentic": ("info", "Agentic RL 场景差异"),
     "keypoint": ("warning", "关键点"),
+    "intuition": ("warning", "直觉解码"),
     "summary": ("info", "本章小结"),
     "casestudy": ("info", "案例"),
     "tryit": ("success", "动手试试"),
@@ -233,11 +234,6 @@ def convert_tabular(body, convert_inline_fn):
 
 
 def convert_tex(ch, cnum, tex, labels):
-    # Strip comments not preceded by backslash
-    tex = re.sub(r"(?<!\\)%[^\n]*", "", tex)
-    tex = tex.replace(r"\begingroup\sloppy", "").replace(r"\endgroup", "")
-    tex = tex.replace(r"\begingroup", "")
-
     placeholders = {}
     ph_counter = [0]
 
@@ -247,7 +243,7 @@ def convert_tex(ch, cnum, tex, labels):
         placeholders[key] = val
         return f"\n\n{key}\n\n" if block else key
 
-    # 1. lstlisting -> fenced code
+    # 1. lstlisting -> fenced code (before comment stripping so literal % inside code stays intact)
     def repl_lst(m):
         opt = m.group(1) or ""
         lang = ""
@@ -260,6 +256,11 @@ def convert_tex(ch, cnum, tex, labels):
         return put_ph(f"```{lang}\n{code}\n```", block=True)
 
     tex = re.sub(r"\\begin\{lstlisting\}(\[[^\]]*\])?(.*?)\\end\{lstlisting\}", repl_lst, tex, flags=re.S)
+
+    # Strip comments not preceded by backslash
+    tex = re.sub(r"(?<!\\)%[^\n]*", "", tex)
+    tex = tex.replace(r"\begingroup\sloppy", "").replace(r"\endgroup", "")
+    tex = tex.replace(r"\begingroup", "")
 
     # 2. figure environments -> SVG asset link + caption
     fig_idx = [0]

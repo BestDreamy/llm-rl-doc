@@ -22,6 +22,7 @@ BOXES = {
     "engineering": ("success", "和系统与工程的联系"),
     "agentic": ("info", "Agentic RL 场景差异"),
     "keypoint": ("warning", "关键点"),
+    "intuition": ("warning", "直觉解码"),
     "summary": ("info", "本章小结"),
     "casestudy": ("info", "案例"),
     "tryit": ("success", "动手试试"),

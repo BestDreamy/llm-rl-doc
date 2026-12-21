@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""为 gitbook/assets/*.svg 生成全书 27 幅矢量配图（免 XeLaTeX / pdf2svg）。"""
+"""为 gitbook/assets/*.svg 生成全书 29 幅矢量配图（免 XeLaTeX / pdf2svg）。"""
 import math
 from pathlib import Path
 from xml.sax.saxutils import escape
@@ -122,6 +122,38 @@ def _bimodal(x):
 
 def build_all():
     OUT_DIR.mkdir(parents=True, exist_ok=True)
+
+    # 0.1 s0-00-intro-rl-intuition-1.svg : Four-Stage Evolution
+    c = SvgCanvas(840, 270, "LLM Training Four Stages")
+    c.text(420, 28, "大语言模型从“会背书”到“真会做题、会用工具”的四重演进图谱", fs=14, bold=True)
+    stages4 = [
+        (20, "1. Pretraining", ["读一万本杂书", "只管猜下一个字", "-> 学会说话和百科知识"], C_GRAY_BG, C_GRAY_BD),
+        (228, "2. SFT 监督微调", ["逐字临摹标准答案", "-> 学会题型模板", "[X] 考场变题就懵"], C_BLUE_BG, C_BLUE_BD),
+        (436, "3. RLVR / RLHF", ["只给判卷器独立刷题", "对的加分、错的扣分", "-> 自己摸索“验算”"], C_ORANGE_BG, C_ORANGE_BD),
+        (644, "4. Agentic RL", ["发一台真电脑进沙盒", "看报错改代码再重跑", "-> 学会真实排错"], C_GREEN_BG, C_GREEN_BD),
+    ]
+    for i, (x, t, ls, bg, bd) in enumerate(stages4):
+        c.box(x, 54, 176, 175, [t, ""] + ls, fill=bg, stroke=bd, fs=12)
+        if i < 3:
+            c.arrow(x + 176, 142, stages4[i + 1][0], 142)
+    c.save("s0-00-intro-rl-intuition-1.svg")
+
+    # 0.2 s0-00-intro-rl-intuition-2.svg : End-to-End 6-Step RL Loop
+    c = SvgCanvas(840, 310, "LLM RL End-to-End Loop")
+    c.text(420, 26, "LLM RL 端到端闭环架构全景：上半圈为推理与沙盒调度 (Infra)，下半圈为优势与分布式更新", fs=13.5, bold=True)
+    c.box(25, 48, 225, 86, ["1. 题库出题", "Prompt Pool", "抽一批题 x G 份"], fill=C_GRAY_BG, stroke=C_GRAY_BD, fs=11.5)
+    c.box(305, 48, 230, 86, ["2. Rollout 推理采样", "vLLM / SGLang 吐答案", "(最耗时: 占 70%~90%!)"], fill=C_BLUE_BG, stroke=C_BLUE_BD, fs=11.5)
+    c.box(590, 48, 225, 86, ["3. Verifier / 沙盒判卷", "数学比对 / pytest 跑单测", "输出分数 R_i"], fill=C_ORANGE_BG, stroke=C_ORANGE_BD, fs=11.5)
+    c.box(590, 192, 225, 86, ["4. 算优势与纠偏", "算 A_i、IS 比率", "(算法主战场!)"], fill=C_YELLOW_BG, stroke=C_YELLOW_BD, fs=11.5)
+    c.box(305, 192, 230, 86, ["5. Trainer 反向更新", "Megatron / FSDP 重算", "梯度裁剪 + AdamW 更新"], fill=C_GREEN_BG, stroke=C_GREEN_BD, fs=11.5)
+    c.box(25, 192, 225, 86, ["6. 权重同步热更新", "把新参数 theta_new 刷回", "vLLM / SGLang 引擎"], fill=C_PURPLE_BG, stroke=C_PURPLE_BD, fs=11.5)
+    c.arrow(250, 91, 305, 91)
+    c.arrow(535, 91, 590, 91)
+    c.arrow(702, 134, 702, 192)
+    c.arrow(590, 235, 535, 235)
+    c.arrow(305, 235, 250, 235)
+    c.arrow(137, 192, 137, 134, color=C_PURPLE_BD, dashed=True)
+    c.save("s0-00-intro-rl-intuition-2.svg")
 
     # 1. s0-01-math-pg-1.svg : Forward KL vs Reverse KL
     c = SvgCanvas(820, 340, "Forward KL vs Reverse KL")
@@ -694,7 +726,7 @@ def build_all():
     c.text(725, 200, "极长尾异步", fs=11, bold=True)
     c.save("s6-02-framework-selection-1.svg")
 
-    print(f"Generated 27 SVGs into {OUT_DIR}")
+    print(f"Generated 29 SVGs into {OUT_DIR}")
 
 
 if __name__ == "__main__":

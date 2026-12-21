@@ -11,7 +11,9 @@
 
 {% endhint %}
 
-随着 DeepSeek-R1/V3、Qwen3-MoE 与 MiniMax-M1 等稀疏混合专家模型（Mixture-of-Experts, MoE）成为推理模型主流基座，RL 工程师迅速面临一个在稠密模型（Dense）时代几乎可忽略、但在 MoE 时代却频频导致<strong>训练中途梯度爆炸、奖励瞬间雪崩</strong>的致命现象——<strong>训推不一致（Train–Inference Mismatch）</strong>。
+很多算法工程师都经历过同一个令人崩溃的诡异夜晚：你在 7B、32B 稠密（Dense）模型上跑得好好的 GRPO 脚本，参数原封不动搬到一个 600B 稀疏混合专家模型（MoE）上，前 50 步还在稳步涨分，第 60 步突然全盘吐出一串乱码、梯度范数冲穿天际！你把 Learning Rate 调小十倍、重新检查一遍数据处理，却发现还是在毫无征兆的某一步爆掉。
+
+罪魁祸首并不是你的优化器写错了，而是推理引擎与训练引擎之间一个在 Dense 模型上只有 $$0.1\%$$ 误差的微小缝隙，在 MoE 几十层“离散挑专家”的开关上被级联放大了上万倍——这就是大模型 RL 工程史上著名的<strong>训推不一致（Train–Inference Mismatch）</strong>。本章带你拆解这个隐形炸弹，并全景梳理 DeepSeek 从 R1 到 V3.2 再到 V4 一路填坑升级的演进史。
 
 ## MoE RL 为何格外脆弱：路由分叉与分布漂移
 
@@ -23,15 +25,15 @@ $$
 \mathcal{E}_l(h_{t,l}) = \operatorname{TopK}\!\big( \operatorname{softmax}(W_{g,l}\, h_{t,l}),\; K \big)
 $$
 
-一旦第 $$l$$ 层中第一名与第 $$K+1$$ 名专家得分非常接近（Router Margin 很小），这区区 $$10^{-3}$$ 的数值扰动就足以触发<strong>路由翻转（Routing Flip）</strong>——推理阶段被送往专家 $$E_3$$ 的 token，在训练前向时却被路由到了参数完全不同的专家 $$E_{17}$$（图 6.1）。更糟糕的是，MoE 模型通常有 $$50\sim 80$$ 层，前层一次专家切换会立刻改写残差流隐状态 $$h_{t,l+1}$$，进而在后续数十层引发<strong>雪崩式级联分叉（Cascading Routing Divergence）</strong>，最终使训练引擎与推理引擎面对的实质上不再是同一个有效子网络！
+一旦第 $$l$$ 层中第 $$K$$ 名与第 $$K+1$$ 名专家得分非常接近——比如推理引擎在 FP8 精度下算出第 8 名专家得分 $$0.1201$$、第 9 名得分 $$0.1199$$（第 8 名险胜入选），等到训练引擎用 BF16 算子重算时多了区区 $$0.0003$$ 的浮点舍入误差，第 9 名瞬间反超把第 8 名挤出局外！这就触发了<strong>路由翻转（Routing Flip）</strong>——推理阶段被送往专家 $$E_8$$ 的 token，在训练前向时却被送进了参数风马牛不相及的专家 $$E_9$$（图 7.1）。更糟糕的是，MoE 模型通常有 $$50\sim 80$$ 层，前层一次专家切换会立刻改写残差流隐状态 $$h_{t,l+1}$$，进而在后续数十层引发<strong>雪崩式级联分叉（Cascading Routing Divergence）</strong>，最终使训练引擎与推理引擎面对的实质上不再是同一个有效子网络！
 
 ![](assets/s3-01-moe-mismatch-1.svg)
 
-*图 6.1　MoE 训推不一致的路由分叉机理与五大缓解路径*
+*图 7.1　MoE 训推不一致的路由分叉机理与五大缓解路径*
 
-当训练损失试图惩罚一条由路由翻转导致的低概率 token（即 $$\hat{A} < 0$$ 且 $$\pi_{\text{train}} \ll \pi_{\text{infer}}$$，或 $$\hat{A} > 0$$ 时 $$\pi_{\text{train}}/\pi_{\text{infer}}$$ 异常飙升至 $$10^2\sim 10^4$$），重要性采样梯度或 PPO 裁剪边界外的 KL 项会产生毁灭性的方差尖峰，迅速摧毁模型语言能力。表 6.1 对比了 Dense RL 与 MoE RL 的核心机制差异。
+当训练损失试图惩罚一条由路由翻转导致的低概率 token（即 $$\hat{A} < 0$$ 且 $$\pi_{\text{train}} \ll \pi_{\text{infer}}$$，或 $$\hat{A} > 0$$ 时 $$\pi_{\text{train}}/\pi_{\text{infer}}$$ 异常飙升至 $$10^2\sim 10^4$$），重要性采样梯度或 PPO 裁剪边界外的 KL 项会产生毁灭性的方差尖峰，迅速摧毁模型语言能力。表 7.1 对比了 Dense RL 与 MoE RL 的核心机制差异。
 
-**表 6.1　Dense 模型 RL 与 MoE 模型 RL 的系统与算法本质差异**
+**表 7.1　Dense 模型 RL 与 MoE 模型 RL 的系统与算法本质差异**
 
 | 维度 | Dense RL | MoE RL |
 | :--- | :--- | :--- |
@@ -41,7 +43,7 @@ $$
 | 反向同步难度 | 仅需 DP/TP/PP 同步梯度 | 激活专家子集动态变化，EP All-to-All 与稀疏梯度累加更易出现负载均衡长尾 |
 | 必须额外机制 | 标准 PPO/GRPO/DAPO 即可稳定收敛 | 通常需配套 R3、IcePop/TIS、Keep Sampling Mask 或 GSPO 序列比率 |
 
-## 核心问题 A11：解决 MoE 训推不一致的五大算法路线
+## 救急工具箱：驯服 MoE 训推不一致的五大算法路线
 
 围绕“消除路由分叉”与“抑制分布偏移方差”两条哲学主线，业界演化出五大主流算法：
 
@@ -58,6 +60,8 @@ $$
     $$
 y_{t,l} = \sum_{e \in M_{t,l}} \tilde{w}_{t,l,e}\, E_e(h_{t,l}), \quad \tilde{w}_{t,l,e} = \frac{p_{t,l,e}}{\sum_{e' \in M_{t,l}} p_{t,l,e'}}
 $$
+
+      公式里的 $$\tilde{w}_{t,l,e}$$ 很好理解：专家名单由推理引擎拍板锁死在 $$M_{t,l}$$ 里不动了，训练时只把新算出来的这 $$K$$ 位入选专家原始得分再除以它们的总和，重新凑回 $$100\%$$ 权重——既保证两边激活同一套物理子网络，又不截断 Router 门控矩阵的梯度回传。
 
 {% hint style="warning" %}
 **关键点**
@@ -98,11 +102,11 @@ $$
 
 ### 路线四：GSPO 序列级比率平滑
 
-第 5 章介绍的 <strong>GSPO</strong> 通过将重要性比率改为长度归一化序列级几何平均 $$s_i(\theta) = \big(\pi_\theta(y_i)/\pi_{\text{infer}}(y_i)\big)^{1/|y_i|}$$，天然把长序列内部个别的 MoE 路由突变稀释在几千个 token 的对数均值中。工业实践表明，GSPO 在不启用复杂 R3 内核改造的情况下，往往能直接稳住 Qwen3-MoE 等百亿/千亿稀疏模型的 RL 收敛。
+第 6 章（第 6.2节）介绍的 <strong>GSPO</strong> 通过将重要性比率改为长度归一化序列级几何平均 $$s_i(\theta) = \big(\pi_\theta(y_i)/\pi_{\text{infer}}(y_i)\big)^{1/|y_i|}$$，天然把长序列内部个别的 MoE 路由突变稀释在几千个 token 的对数均值中。工业实践表明，GSPO 在不启用复杂 R3 内核改造的情况下，往往能直接稳住 Qwen3-MoE 等百亿/千亿稀疏模型的 RL 收敛。
 
 ### 路线五：系统级根治——Batch-Invariant 算子与高精度 Router
 
-如果能够消除数值源头误差（第 11 章将深入拆解 Batch Invariance）：（1）强制 MoE Router Gate（仅仅是 $$d_{\text{model}} \times N_E$$ 的极小矩阵乘，计算占比 $$<0.1\%$$）在推理和训练侧统一采用 <strong>FP32 计算（禁用 FP8/BF16 降精度）</strong>；（2）推理引擎开启批不变确定性核函数与统一 KV Cache 布局，使相同输入产生完全一致的 Router Logits，从而把发生路由翻转的概率压缩数个数量级。
+如果能够消除数值源头误差（第 12 章将深入拆解 Batch Invariance）：（1）强制 MoE Router Gate（仅仅是 $$d_{\text{model}} \times N_E$$ 的极小矩阵乘，计算占比 $$<0.1\%$$）在推理和训练侧统一采用 <strong>FP32 计算（禁用 FP8/BF16 降精度）</strong>；（2）推理引擎开启批不变确定性核函数与统一 KV Cache 布局，使相同输入产生完全一致的 Router Logits，从而把发生路由翻转的概率压缩数个数量级。
 
 {% hint style="info" %}
 **案例：MoE 单 token 路由翻转下各算法梯度响应数值对比**
@@ -176,13 +180,13 @@ def compute_moe_corrected_pg_loss(
 
 {% endhint %}
 
-## 核心问题 A19：DeepSeek R1 到 V3.2 / V4 的 RL 演进全景
+## 巨头进化史：从 DeepSeek-R1 到 V3.2 与 V4 的 RL 演进
 
-作为引领开源 MoE 推理大模型演进的核心系列，DeepSeek 从 <strong>R1（2025 年初）$$\to$$ V3.2（2025 年底）$$\to$$ V4（2026 年中）</strong> 的三次重大跃迁，本质上是一部“在千亿/万亿参数 MoE 上不断解锁大规模稳定 RL”的工程教科书（图 6.2）。
+作为引领开源 MoE 推理大模型演进的核心系列，DeepSeek 从 <strong>R1（2025 年初）$$\to$$ V3.2（2025 年底）$$\to$$ V4（2026 年中）</strong> 的三次重大跃迁，本质上是一部“在千亿/万亿参数 MoE 上不断解锁大规模稳定 RL”的工程教科书（图 7.2）。
 
 ![](assets/s3-01-moe-mismatch-2.svg)
 
-*图 6.2　DeepSeek 从 R1 到 V3.2 再到 V4 的 RL 算法与系统演进路线*
+*图 7.2　DeepSeek 从 R1 到 V3.2 再到 V4 的 RL 算法与系统演进路线*
 
 ### 第一代里程碑：DeepSeek-R1（验证 RLVR 与冷启动流水线）
 
@@ -194,13 +198,24 @@ def compute_moe_corrected_pg_loss(
 
 到了 <strong>DeepSeek-V3.2</strong>（配套集成 DeepSeek Sparse Attention, DSA，以大幅压缩长序列推理复杂度），DeepSeek 团队将 <strong>Post-training RL 算力一举扩大到超越预训练总算力的 10% 以上</strong>。为确保万亿级 token 级别的多轮 MoE RL 长期不崩，V3.2 论文专门提出了 <strong>Scaling GRPO 的四项决定性工程与算法改进</strong>，并将 RL 训练彻底扩展至复杂 Agent 任务：
 
-1.  <strong>Unbiased KL Estimate（无偏 KL 估计修正）</strong>：团队发现原版 $$k_3$$ KL 估计器在梯度公式中乘以了比值 $$\pi_{\text{ref}}/\pi_\theta$$；当当前策略 $$\pi_\theta$$ 赋予某个动作极低概率而 $$\pi_{\text{ref}}$$ 较高时，$$\pi_{\text{ref}}/\pi_\theta$$ 会出现极高方差梯度尖刺。V3.2 通过引入当前策略与旧行为策略之间的重要性比率 $$\frac{\pi_\theta}{\pi_{\text{old}}}$$ 进行无偏纠偏：
+1.  <strong>Unbiased KL Estimate（无偏 KL 估计修正）</strong>：团队发现原版 $$k_3$$ KL 估计器直接求导会包含 $$\nabla_\theta k_3 = (1 - \pi_{\text{ref}}/\pi_\theta)\nabla_\theta \log \pi_\theta$$；当当前策略 $$\pi_\theta$$ 赋予某个动作极低概率而 $$\pi_{\text{ref}}$$ 较高时，$$\pi_{\text{ref}}/\pi_\theta$$ 会引爆极高方差梯度尖刺。V3.2 通过乘入“当前策略相对旧采样策略”的重要性比率 $$\frac{\pi_\theta}{\pi_{\text{old}}}$$ 进行无偏纠偏：
 
     $$
 \hat{D}_{\text{KL}}^{\text{unbiased}}(\pi_\theta \,\|\, \pi_{\text{ref}}) = \frac{\pi_\theta(y_{i,t})}{\pi_{\text{old}}(y_{i,t})} \left( \frac{\pi_{\text{ref}}(y_{i,t})}{\pi_\theta(y_{i,t})} - \log \frac{\pi_{\text{ref}}(y_{i,t})}{\pi_\theta(y_{i,t})} - 1 \right)
 $$
 
-      当求导得到策略梯度时，前方的 $$\pi_\theta$$ 与内部的 $$1/\pi_\theta$$ 恰好相互消去，使反向传播梯度不再因为 $$\pi_\theta \to 0$$ 而剧烈爆炸！
+    {% hint style="warning" %}
+**直觉解码：一步拆开看清 $$\pi_\theta$$ 是怎么“把自己分母约掉的”**
+
+      把括号外头的 $$\frac{\pi_\theta}{\pi_{\text{old}}}$$ 乘进括号里第一项：$$\frac{\pi_\theta}{\pi_{\text{old}}}\cdot \frac{\pi_{\text{ref}}}{\pi_\theta} = \frac{\pi_{\text{ref}}}{\pi_{\text{old}}}$$！——会跟着 $$\pi_\theta \to 0$$ 而爆炸的分母竟然被当场约掉了！再顺手对 $$\theta$$ 求一次导（记住 $$\pi_{\text{ref}}/\pi_{\text{old}}$$ 与 $$\theta$$ 无关，求导直接为 $$0$$，而 $$-\frac{\pi_\theta}{\pi_{\text{old}}}\log\frac{\pi_{\text{ref}}}{\pi_\theta}$$ 对数项的导数正好把最后的 $$-1$$ 抵消掉），反向传播梯度干干净净变成：
+
+    $$
+\nabla_\theta \hat{D}_{\text{KL}}^{\text{unbiased}} = \frac{\pi_\theta(y_{i,t})}{\pi_{\text{old}}(y_{i,t})} \log\frac{\pi_\theta(y_{i,t})}{\pi_{\text{ref}}(y_{i,t})} \nabla_\theta \log \pi_\theta(y_{i,t})
+$$
+
+      不仅在期望上依然严格无偏等于 $$D_{\mathrm{KL}}(\pi_\theta \parallel \pi_{\text{ref}})$$，反向传播的梯度也彻底告别了 $$1/\pi_\theta$$ 除零尖刺！
+
+    {% endhint %}
 
 2.  <strong>Off-Policy Sequence Masking（离策略负样本序列掩码）</strong>：在大规模异步与多 Mini-Batch 更新下，为防高陈旧度负反馈毁坏策略流形，若一条轨迹同时满足“<strong>优势为负（$$\hat{A}_i < 0$$）</strong>”且“<strong>序列平均 KL 散度超过阈值 $$\delta$$</strong>”（说明这是一条来自高度陈旧旧策略的错误轨迹），则将该整条序列直接 Mask 掉、不予施加负惩罚。只学高离策略“好例子”或近同策略“正反例”，彻底杜绝早期常见灾难遗忘。
 
@@ -218,7 +233,7 @@ $$
 
 2.  <strong>Reasoning Effort 条件化统一 RL（`low` / `high` / `max`）</strong>：将“日常快思考对话”与“深度长链推理”彻底合二为一，在 RL 阶段通过系统控制参数显式注入算力预算预期，使模型学会根据任务复杂度与指定推理档位动态分配思维链深度，不再出现简单问答也要强行冗余思考半分钟的“过度推理病”；
 
-3.  <strong>Multi-Teacher On-Policy Distillation（多教师在线策略蒸馏）</strong>：延续并升华第 3 章剖析的 OPD 路线，让经过专项强化的数学、代码、多模态与长程 Agent 专家教师在同一在线学生采样的前缀轨迹上协同给出逐 token 精细打分，一步完成跨领域稀疏专家能力的无损聚拢，避免传统 Offline SFT 合并时的能力相互踩踏。
+3.  <strong>Multi-Teacher On-Policy Distillation（多教师在线策略蒸馏）</strong>：延续并升华第 4 章（第 4.3节）剖析的 OPD 路线，让经过专项强化的数学、代码、多模态与长程 Agent 专家教师在同一在线学生采样的前缀轨迹上协同给出逐 token 精细打分，一步完成跨领域稀疏专家能力的无损聚拢，避免传统 Offline SFT 合并时的能力相互踩踏。
 
 {% hint style="success" %}
 **和系统与工程的联系**

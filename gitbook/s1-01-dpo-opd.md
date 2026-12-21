@@ -13,7 +13,9 @@
 
 {% endhint %}
 
-在 PPO 与 GRPO 等纯在线强化学习之外，大语言模型后训练中还存在两类极具性价比的技术路线：一类是以 <strong>DPO</strong> 为代表的离线直接偏好优化，它省去了昂贵的在线 Rollout 与 Reward Model 显存开销；另一类是以 <strong>On-Policy Distillation（OPD）</strong> 为代表的在线策略蒸馏，它介于 SFT 与 RL 之间，已成为 2025–2026 年推理模型降维压缩与多能力整合的核心手段。本章剖析这两条路线的数学本质、失效边界与工程实战技巧。
+传统的标准 RLHF 要在显存里同时伺候 Actor、Critic、Reference、Reward Model 四尊大佛，还要现采样 Rollout，很多团队根本玩不起。2023 年 DPO 横空出世时让人眼前一亮：几行类似分类交叉熵的代码，就能直接拿现成的好/坏回答对做对齐，完全不用在线采样！可工程师们兴冲冲上线后不久，往往会撞上一个毛骨悚然的现象——监控日志里 `rewards/accuracy` 一路飙升到 $$99\%$$，真实吐出来的字却越训越啰嗦，甚至开始吐重复火星文……
+
+而另一条路线 <strong>On-Policy Distillation（OPD）</strong> 则走出了 SFT 与纯 RL 之间的“第三条道路”。本章带你搞懂：DPO 那几个看似神奇的公式到底是怎么推出来的、为什么看似无害的离线对比也会发生 Reward Hacking，以及 OPD 如何靠“学生自己上场奏乐、老师在旁边逐音符打手心”把算力效率拉高 10 倍。
 
 ## DPO 原理与隐式 Reward 推导
 
@@ -50,6 +52,23 @@ $$
 
 {% endhint %}
 
+{% hint style="warning" %}
+**直觉解码：DPO 魔术的物理含义——为什么那个算不出来的 $$Z(x)$$ 竟然自己消掉了？**
+
+上面式子看起来像天书，其实把 $$\pi^*(y\mid x) = \frac{1}{Z(x)} \pi_{\text{ref}}(y\mid x) \exp\left(\frac{1}{\beta} r(x, y)\right)$$ 拆开读，只有四层大白话：
+
+  - $$\pi_{\text{ref}}(y\mid x)$$：<strong>底座守恒</strong>——老老实实记住“本来怎么说人话”；
+
+  - $$\exp\big(\frac{1}{\beta} r(x,y)\big)$$：<strong>按分加权放大</strong>——哪个回答得分 $$r$$ 越高，就把它的初始概率乘上一个指数级的放大系数；
+
+  - $$\beta$$：<strong>安全绳松紧带</strong>——$$\beta$$ 越小（分母小 $$\implies r/\beta$$ 大），模型越敢放飞自我猛追高分；$$\beta$$ 越大，越贴着老模型走；
+
+  - $$Z(x)$$：<strong>凑回 100% 的分母</strong>——因为放大之后所有回答的概率之和不等于 $$1$$ 了，只好除以总和 $$Z(x)$$ 重新归一化。全宇宙所有可能句子的总和 $$Z(x)$$ 天王老子也算不出来，可 DPO 的神来之笔在于：<strong>好回答 $$y_w$$ 和坏回答 $$y_l$$ 共用同一个题目 $$x$$，因此带着同一个分母 $$Z(x)$$！</strong>当用 Bradley-Terry 模型把两者的分数相减 $$r(x,y_w) - r(x,y_l)$$ 时，$$\beta\log Z(x)$$ 一正一负完美抵消成 $$0$$！
+
+再看一眼下面的梯度公式，重点只看那项权重 $$\sigma(\hat{r}_\theta(x, y_l) - \hat{r}_\theta(x, y_w))$$：如果模型当前已经很懂事（好回答分数远高于坏回答），$$\hat{r}_l - \hat{r}_w$$ 是大负数，权重 $$\sigma \to 0$$，<strong>见好就收</strong>；一旦模型居然错把烂回答排在好回答前面（$$\hat{r}_l > \hat{r}_w$$），权重直接冲向 $$1$$，<strong>立刻猛踩一脚把差距拉回来！</strong>
+
+{% endhint %}
+
 观察 $$\mathcal{L}_{\text{DPO}}$$ 的梯度：
 
 $$
@@ -60,11 +79,11 @@ $$
 
 ## DPO 会不会 Reward Hacking？失效模式与解决策略
 
-<strong>答案是肯定的：DPO 不仅会发生隐式 Reward Hacking，而且由于完全脱离了在线采样验证，其分布外（OOD）过拟合比在线 PPO 更加隐蔽。</strong>典型表现为以下三类病灶（图 3.1）：
+<strong>答案是肯定的：DPO 不仅会发生隐式 Reward Hacking，而且由于完全脱离了在线采样验证，其分布外（OOD）过拟合比在线 PPO 更加隐蔽。</strong>典型表现为以下三类病灶（图 4.1）：
 
 ![](assets/s1-01-dpo-opd-1.svg)
 
-*图 3.1　DPO 隐式奖励的三大典型 Reward Hacking 与退化机理*
+*图 4.1　DPO 隐式奖励的三大典型 Reward Hacking 与退化机理*
 
 1.  <strong>长度膨胀（Length Exploitation）</strong>：序列对数概率 $$\log \pi_\theta(y\mid x) = \sum_{t=1}^{|y|} \log \pi_\theta(y_t\mid \dots)$$ 天然与长度 $$|y|$$ 线性相关；且开源偏好数据集中 $$y_w$$ 普遍比 $$y_l$$ 更长、更啰嗦。模型只需学到“输出更长、更工整的模板即可获得更高隐式奖励 margin”，便会出现答非所问的冗余废话。
 
@@ -79,8 +98,8 @@ $$
 | 方法 | 核心改进公式/机制 | 主要解决的病灶 |
 | :--- | :--- | :--- |
 | <strong>R-DPO / Length-Norm</strong> | 隐式奖励除以长度 $$\frac{1}{|y|}\log\frac{\pi_\theta}{\pi_{\text{ref}}}$$ 或在 Margin 中减 $$\alpha(|y_w|-|y_l|)$$ | 显式消除长回答偏好作弊 |
-| <strong>SimPO</strong> | 无 $$\pi_{\text{ref}}$$，直接用平均对数似然 $$\frac{\beta}{|y|}\log\pi_\theta(y\mid x)$$ 加目标间隔 $$\gamma$$ | 同时省去 Ref 显存与长度偏置 |
-| <strong>IPO</strong> | 用平方回归 $$\big(\log\frac{\pi_\theta(y_w)\pi_{\text{ref}}(y_l)}{\pi_{\text{ref}}(y_w)\pi_\theta(y_l)} - \frac{1}{2\tau}\big)^2$$ 替代 unbounded log-sigmoid | 防止 Margin 趋于无穷导致确定性坍缩 |
+| <strong>SimPO</strong> | 无 $$\pi_{\text{ref}}$$，直接用平均对数似然 $$\frac{\beta}{|y|}\log\pi_\theta(y\mid x)$$ 加目标间隔 $$\gamma$$（相当于比“均分”而不是比“总分”，文章写再长也刷不动） | 同时省去 Ref 显存与长度偏置 |
+| <strong>IPO</strong> | 用平方回归 $$\big(\log\frac{\pi_\theta(y_w)\pi_{\text{ref}}(y_l)}{\pi_{\text{ref}}(y_w)\pi_\theta(y_l)} - \frac{1}{2\tau}\big)^2$$ 替代无上界的 log-sigmoid（就像设好刚好够用的分差及格线 $$1/(2\tau)$$，达到就停手不再狂推） | 防止 Margin 趋于无穷导致确定性坍缩 |
 | <strong>DPO + SFT (NLL 正则) / Cal-DPO</strong> | 总损失叠加 $$-\lambda_{\text{nll}}\frac{\log \pi_\theta(y_w\mid x)}{|y_w|}$$，或校准绝对奖励尺度 | 锚定 $$y_w$$ 似然，彻底堵死 Likelihood Displacement |
 | <strong>Iterative / Online DPO</strong> | 每训若干步用当前 $$\pi_\theta$$ 在线采样新 $$(y_1, y_2)$$ 并由 Judge/Verifier 重标正负对 | 消除离线 OOD 盲区，逼近在线 RL 效果 |
 
@@ -97,7 +116,7 @@ $$
 
 传统的知识蒸馏（Off-Policy Distillation / SFT）让教师生成静态语料 $$(x, y_T)$$，学生做交叉熵训练。这存在致命的<strong>曝光偏差（Exposure Bias）</strong>：推理时学生一旦某一步自己输出了一个偏离教师语料的 token，就会落入教师从没示范过的陌生前缀状态 $$s'_t$$，随后雪崩式出错。而传统稀疏 RL（PPO/GRPO）虽然是在学生自己踩出的状态（On-Policy）上学习，却只能等到几千 token 结束时拿到一个冷冰冰的 $$0/1$$ 标量总分，信用分配极为低效。
 
-<strong>On-Policy Distillation（OPD）</strong>精确补齐了这两块短板（图 3.2）：
+<strong>On-Policy Distillation（OPD）</strong>精确补齐了这两块短板（图 4.2）：
 
 1.  <strong>学生在线采样（On-Policy Rollout）</strong>：由当前学生策略 $$\pi_\theta$$ 自己生成完整轨迹 $$y \sim \pi_\theta(\cdot \mid x)$$，暴露出学生真实会犯错的薄弱分支；
 
@@ -109,9 +128,22 @@ $$
 
       在工程上（如 Qwen3 技术报告与 Thinking Machines Lab 的实现），为避免保存全词表梯度开销，也可等价写成策略梯度形式：令每步 token 级优势为 $$\hat{A}_t = \log \pi_T(y_t \mid x, y_{<t}) - \log \pi_\theta(y_t \mid x, y_{<t})$$（或叠加稀疏结果奖 $$R_{\text{outcome}}$$），用不更新 $$\log\pi_T$$ 的样本级/token 级逆 KL 梯度更新学生！
 
+{% hint style="warning" %}
+**直觉解码：“钢琴私教陪练”类比与一步算例**
+
+用学弹钢琴来类比这三种训练范式，差别一目了然：
+
+  - <strong>SFT 是“看大师演奏录像背指法”</strong>：台上只要弹错一个音符落入陌生小节，脑子当场一片空白（Exposure Bias）；
+
+  - <strong>纯 RL 是“独自弹完 5 分钟曲子，评委最后只举一块 0/1 牌子”</strong>：弹错了你甚至不知道是第 12 小节还是第 87 小节开始走调；
+
+  - <strong>OPD 是“自己上台弹，钢琴大师站旁边每按一个键实时点拨”</strong>：学生第 $$t$$ 步自己挑出 $$y_t$$，老师只需顺着谱子算一遍概率差 $$\hat{A}_t = \ln\pi_T(y_t) - \ln\pi_\theta(y_t)$$。如果学生半信半疑（$$\pi_\theta=0.05$$）按对了关键转化词而老师给 $$0.60$$，该词立刻收到 $$\hat{A}_t = \ln(0.60/0.05) \approx \mathbf{+2.48}$$ 的精准点赞；如果学生盲目自信（$$\pi_\theta=0.80$$）拐进了老师根本不认同的错路（$$\pi_T=0.01$$），这一步立刻挨一记 $$\hat{A}_t = \ln(0.01/0.80) \approx \mathbf{-4.38}$$ 的响亮巴掌——哪里拐错就在哪里挨打，再也不用等到几千字末尾才翻旧账！
+
+{% endhint %}
+
 ![](assets/s1-01-dpo-opd-2.svg)
 
-*图 3.2　SFT、传统 RL 与 On-Policy Distillation（OPD）的采样策略与反馈密度对比*
+*图 4.2　SFT、传统 RL 与 On-Policy Distillation（OPD）的采样策略与反馈密度对比*
 
 | 范式 | 采样分布 | 反馈信号粒度 | 核心优劣势 |
 | :--- | :--- | :--- | :--- |

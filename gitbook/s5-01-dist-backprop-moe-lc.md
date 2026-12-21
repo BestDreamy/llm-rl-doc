@@ -13,13 +13,30 @@
 
 在完成 Rollout 轨迹采样与环境打分后，大规模 RL 训练进入最沉重的计算引擎阶段：<strong>多机多卡策略更新（Actor Forward / Loss / Backward / Optimizer Step）</strong>。与单纯自回归语言模型预训练不同，RL 训练面对极度动态变长的生成轨迹、复杂的 Token 掩码、稀疏专家路由以及长达数十万 token 的推理链，其多卡反向传播与并行通信呈现出独特的工程挑战。
 
-## 核心问题 I7：多机多卡 RL 训练如何实现反向传播？
+## 千卡反传交响乐：5D 并行拓扑下的 RL 反向传播怎么跑？
 
-多机多卡 RL 训练的反向传播核心遵循“<strong>序列紧凑打包 $$\to$$ 分块高精度对数概率重算 $$\to$$ 多维并行通信反向归约</strong>”三段式流水（图 10.1）。
+多机多卡 RL 训练的反向传播核心遵循“<strong>序列紧凑打包 $$\to$$ 分块高精度对数概率重算 $$\to$$ 多维并行通信反向归约</strong>”三段式流水（图 11.1）。
+
+{% hint style="warning" %}
+**直觉解码：5 秒记清 5D 并行各自在切“哪一刀”**
+
+刚接触分布式训练的人常被 TP/CP/EP/PP/FSDP 五个英文缩写绕晕，其实把“一批长考卷 + 一本厚教科书”想象成车间任务就一秒分清：
+
+  - <strong>DP / FSDP（数据并行与分片）</strong>：按<strong>考卷份数</strong>切（8 张卡每人分一叠不同题目的考卷；FSDP 还会把厚教科书撕开每人只背 $$1/8$$，念到那一页时才向同屋卡现借凑整）；
+
+  - <strong>TP（张量并行）</strong>：把<strong>单个大模型乘法矩阵</strong>按列/行横劈几刀，同屋几张卡合作算完同一道大乘法的不同切片再汇总；
+
+  - <strong>CP（长上下文并行）</strong>：把一份 $$128\text{k}$$ 字的<strong>超长考卷</strong>按段落剪成前、中、后截分给多张卡，大家轮流传看历史段落笔记（KV）；
+
+  - <strong>EP（MoE 专家并行）</strong>：全校 $$256$$ 位专科医生（专家）分别坐在不同诊室（GPU）里，每个 Token 按挂号结果走通道转诊去对应诊室看病再走回来；
+
+  - <strong>PP（流水线并行）</strong>：按<strong>楼层高低</strong>接力（1 号卡只算第 $$1\sim 10$$ 层，算完把中间草稿递给 2 号卡算第 $$11\sim 20$$ 层）。
+
+{% endhint %}
 
 ![](assets/s5-01-dist-backprop-moe-lc-1.svg)
 
-*图 10.1　多机多卡 RL 策略更新中的 Sequence Packing 与 5D 并行反向传播全链路*
+*图 11.1　多机多卡 RL 策略更新中的 Sequence Packing 与 5D 并行反向传播全链路*
 
 具体工程实现有四个 RL 独有的核心细节：
 
@@ -31,7 +48,7 @@
 
 4.  <strong>Gradient Accumulation 期间关闭冗余梯度通信（`no_sync`）</strong>：通常一次全局 Policy Step 需要拆成多个 Micro-batch 累加，只有最后一个 Micro-batch 才触发跨机 DP/FSDP 梯度 `ReduceScatter`/`AllReduce`，此前所有步都在本地显存默默累加梯度。
 
-## 核心问题 A9：LLM 训练如果不小心多 All-Reduce 了几次 Loss，会发生什么？
+## 手滑酿大祸：多 All-Reduce 几次 Loss 为何能把 AdamW 也送进急诊室？
 
 这道题看似是分布式框架代码手滑引发的低级 Bug，实则串联了<strong>计算图微分链、SGD vs AdamW 优化动力学、梯度裁剪、混精度缩放以及 RL 多项损失耦合</strong>五大核心底层原理！
 
@@ -39,7 +56,7 @@
 
 ### 错误定位：对带有计算图的张量 / 梯度多次执行归约（World Size = $$W$$）
 
-在标准 DDP / FSDP / Megatron 训练中，正确的执行逻辑是：<strong>第 $$r$$ 张卡独立计算本地局部损失 $$\ell_r(\theta)$$，直接调用 `__loss__.backward()`；由通信框架自动在梯度层面执行一次 `AVG`（或 `SUM` 后除以 $$W$$）</strong>，从而得到无偏全局平均梯度：
+在标准 DDP / FSDP / Megatron 训练中，正确的执行逻辑是：<strong>第 $$r$$ 张卡独立计算本地局部损失 $$\ell_r(\theta)$$，直接调用 `loss.backward()`；由通信框架自动在梯度层面执行一次 `AVG`（或 `SUM` 后除以 $$W$$）</strong>，从而得到无偏全局平均梯度：
 
 $$
 \bar{g} = \frac{1}{W}\sum_{r=1}^W \nabla_\theta \ell_r(\theta)
@@ -61,9 +78,9 @@ $$
 
       虽然理论上若在训练第一天就永远固定将纯梯度乘上常数 $$c$$、且 $$\epsilon=0$$、且没有其他约束时，Adam 比率 $$\frac{\hat{m}_t}{\sqrt{\hat{v}_t}} = \frac{c\cdot \hat{m}_t}{\sqrt{c^2 \cdot \hat{v}_t}}$$ 似乎能约去 $$c$$；但在真实大模型 RL 工程中这四个假设<strong>全部破碎</strong>：
 
-      - <strong>破绽 A：全局梯度裁剪（`clip_grad_norm_`）完全锁死方向与幅度！</strong> 大模型训练标配在 `step()` 前按全局 $$\ell_2$$ 范数上限 $$\tau=1.0$$ 裁剪梯度。一旦梯度被多 All-Reduce 放大 $$64\times$$ 或 $$4096\times$$，原本 $$\|g\| = 0.3$$（不裁剪、保留完整相对大小信息）的精细更新也会爆涨到 $$20\sim 1200 \gg 1.0$$，导致<strong>每一步梯度被粗暴削平、丧失原本不同 Step 间的真实曲率比例</strong>，甚至触发内部混合精度 AMP GradScaler 误判为 `inf` 并持续跳过优化器更新！
+      - <strong>破绽 A：全局梯度裁剪（`clip_grad_norm_`）直接把方向和幅度全踩平！</strong> 大模型训练标配在 `step()` 前按全局 $$\ell_2$$ 范数上限 $$\tau=1.0$$ 裁剪梯度。假设在 $$W=64$$ 卡集群上，第 1 步本来真实梯度范数是温柔的 $$\|g_1\| = 0.3$$，第 2 步是陡峭的 $$\|g_2\| = 0.9$$（都未触顶 $$1.0$$，保留了 $$3:1$$ 的精细曲率信息）；一旦多调一次 `SUM` All-Reduce 放大 $$64\times$$，两者瞬间暴涨成 $$19.2$$ 和 $$57.6$$，双双撞上 $$\tau=1.0$$ 天花板被强行削成同样大小！步与步之间原本的轻重缓急信号荡然无存，甚至直接触发 AMP GradScaler 误判 `inf` 跳过更新！
 
-      - <strong>破绽 B：FP16 / BF16 数值溢出与 $$\epsilon$$ 掩盖失效</strong>：放大 $$W^k$$ 倍极易在 BF16/FP16 中间反向激活梯度中直接冲穿动态范围产生 `NaN`；反之若因误用 `AVG` 导致梯度缩小为 $$1/W$$（例如从 $$10^{-5}$$ 缩至 $$10^{-7}$$），当尺度接近或小于 Adam 超参 $$\epsilon = 10^{-8}$$ 时，分母 $$\sqrt{v_t} + \epsilon$$ 被常数 $$\epsilon$$ 主导，<strong>尺度不变性瞬间失效，步长严重塌缩、训练几乎停摆</strong>，同时解耦权重衰减 $$-\eta\lambda\theta$$ 相对有效信号权重失真（模型权重被强行缩向零）！
+      - <strong>破绽 B：FP16 / BF16 数值溢出与 $$\epsilon$$ 掩盖失效</strong>：放大 $$W^k$$ 倍极易在 BF16/FP16 中间反向激活梯度中直接冲穿动态范围产生 `NaN`；反之若因误用可微 `AVG` 导致梯度缩小为 $$1/W$$（例如精细 RL 策略梯度本来只有 $$g = 10^{-6}$$，除以 $$W=64$$ 后瞬间跌到 $$1.56\times 10^{-8}$$），当尺度接近或小于 Adam 超参 $$\epsilon = 10^{-8}$$ 时，分母 $$\sqrt{v_t} + \epsilon$$ 被常数 $$\epsilon$$ 主导，<strong>尺度不变性瞬间失效，有效步长塌缩成几乎不更新</strong>，与此同时解耦权重衰减 $$-\eta\lambda\theta$$ 丝毫没打折、相对权重猛增，活生生把模型权重持续往 $$0$$ 压缩！
 
       - <strong>破绽 C：动量统计瞬态失配（若发生在训练中途）</strong>：如果在某个分支（例如偶尔触发长尾或混合某一步）比平时多做了 1 次 All-Reduce，该步分子 $$m_t$$ 陡增 $$W$$ 倍而分母平方根 $$\sqrt{v_t}$$ 还记着前几十步的温和历史尺度，造成该步参数猛烈冲出局部最优谷！
 
@@ -78,11 +95,11 @@ $$
 
 {% endhint %}
 
-## 核心问题 I10：MoE 的 EP（Expert Parallelism）对吞吐的影响
+## 从单卡溢出到吞吐瓶颈：MoE 专家并行的双刃剑效应
 
-当 MoE 模型总参数达到 $$671\text{B}\sim 1.6\text{T}$$（包含数百个局部细粒度专家）时，单张显卡显存根本装不下全部专家，于是必须引入<strong>专家并行（Expert Parallelism, EP）</strong>——将不同编号的专家权重分散放置在不同的 GPU Rank 上，Token 经 Router 选中后通过 `All-to-All`（Dispatch 与 Combine）跨卡发送并取回计算结果。EP 对 RL 系统总体吞吐（Tokens/s/GPU）是一把鲜明的双刃剑（表 10.1）：
+当 MoE 模型总参数达到 $$671\text{B}\sim 1.6\text{T}$$（包含数百个局部细粒度专家）时，单张显卡显存根本装不下全部专家，于是必须引入<strong>专家并行（Expert Parallelism, EP）</strong>——将不同编号的专家权重分散放置在不同的 GPU Rank 上，Token 经 Router 选中后通过 `All-to-All`（Dispatch 与 Combine）跨卡发送并取回计算结果。EP 对 RL 系统总体吞吐（Tokens/s/GPU）是一把鲜明的双刃剑（表 11.1）：
 
-**表 10.1　MoE 专家并行（EP）对 RL 训练与推理吞吐的双重影响机制**
+**表 11.1　MoE 专家并行（EP）对 RL 训练与推理吞吐的双重影响机制**
 
 | 影响维度 | 正向吞吐收益（提升吞吐） | 负向吞吐瓶颈（拉低吞吐） |
 | :--- | :--- | :--- |
@@ -102,13 +119,13 @@ $$
 
 {% endhint %}
 
-## 核心问题 I11：Long Context 下的计算通信重叠与 FSDP 并行
+## 百万上下文不停机：Long Context 并行与 FSDP2 异步重叠术
 
 当 Agentic RL 与长思考 CoT 把上下文推向 $$64\text{k}\sim 256\text{k}$$ 甚至 $$1\text{M}$$ tokens 时，单张 GPU 再也放不下单条样本的 Attention 激活值，必须在常规 <strong>FSDP/DP</strong> 之上叠加入 <strong>Context Parallelism（CP / 上下文序列并行）</strong>。二者分别治理“序列激活空间切分”与“模型参数/优化器空间切分”，其计算—通信重叠机理截然不同。
 
 ### 维度一：Context Parallelism 三大并行方案与重叠机制
 
-**表 10.2　超长上下文三大序列并行（CP）机制与计算通信重叠对比**
+**表 11.2　超长上下文三大序列并行（CP）机制与计算通信重叠对比**
 
 | 方案 | 切分与通信原理 | 计算—通信重叠能力 | 适用边界与短板 |
 | :--- | :--- | :--- | :--- |
@@ -118,11 +135,11 @@ $$
 
 ### 维度二：FSDP（FSDP2）的参数并行与通信重叠逻辑
 
-与此同时，负责分片参数、梯度与优化器状态的 <strong>FSDP（Fully Sharded Data Parallel，PyTorch 现代主流为 Per-Parameter DTensor 式的 FSDP2）</strong> 按照精确的交错时间轴把参数通讯藏于前向反向算力中（图 10.2）：
+与此同时，负责分片参数、梯度与优化器状态的 <strong>FSDP（Fully Sharded Data Parallel，PyTorch 现代主流为 Per-Parameter DTensor 式的 FSDP2）</strong> 按照精确的交错时间轴把参数通讯藏于前向反向算力中（图 11.2）：
 
 ![](assets/s5-01-dist-backprop-moe-lc-2.svg)
 
-*图 10.2　Long-Context 场景下 FSDP 参数预取/梯度归约与 Ring CP 多流并发计算通信重叠时序*
+*图 11.2　Long-Context 场景下 FSDP 参数预取/梯度归约与 Ring CP 多流并发计算通信重叠时序*
 
 1.  <strong>前向异步预取（Backward/Forward Prefetch Overlap）</strong>：在执行第 $$l$$ 层前向算子前，NCCL 通信流已提前预取好第 $$l+1$$ 层完整参数的 `AllGather`；第 $$l$$ 层算完立刻释放其完整参数片，只留 $$1/\text{FSDP}$$ 切块；
 

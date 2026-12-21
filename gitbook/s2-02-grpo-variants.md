@@ -11,11 +11,13 @@
 
 {% endhint %}
 
-标准 GRPO 在 DeepSeek-R1-Zero 发布后迅速成为开源社区的事实基线，但随着训练长度迈向 $$32\text{k}\sim 128\text{k}$$、模型架构转向超大稀疏 MoE、训练框架迈向完全异步，原版 GRPO 暴露出四大深层缺陷：<strong>归一化偏置</strong>、<strong>探索熵坍缩</strong>、<strong>逐 token 比率在长序列/MoE 下的方差崩溃</strong>，以及 <strong>$$\text{pass@}k$$ 多样性退化</strong>。2025–2026 年的八大代表性改进算法正是围绕这四个维度展开的精准手术（图 5.1）。
+2025 年初 DeepSeek-R1-Zero 发布后，GRPO 凭借“砍掉 Critic、几行代码即可启动推理 RL”一夜风靡开源界。但工程师们很快发现，把原版 GRPO 直接推到 $$32\text{k}\sim 128\text{k}$$ 超长思考链、千亿级稀疏 MoE 模型以及异步多机框架上时，四个隐藏裂缝同时裂开了：<strong>长短题与难易题算歪了账（归一化偏置）</strong>、<strong>罕见好词被剪裁踢出导致思路单一（熵坍缩）</strong>、<strong>一个专家切走就令整句概率比炸飞（粒度失配）</strong>，以及 <strong>多试几次投票反而不如老模型（$$\text{pass@}k$$ 退化）</strong>。
+
+2025–2026 年如雨后春笋般冒出的八大新算法，名字多到令人眼花缭乱；但只要按这四个病根对号入座（图 6.1），你会发现每一招都是手术刀级的精准修复。
 
 ![](assets/s2-02-grpo-variants-1.svg)
 
-*图 5.1　后 GRPO 八大策略优化算法的四大演进方向谱系*
+*图 6.1　后 GRPO 八大策略优化算法的四大演进方向谱系*
 
 ## 偏置修正与探索释放：Dr.GRPO 与 DAPO
 
@@ -53,7 +55,7 @@ $$
 s_i(\theta) = \left( \frac{\pi_\theta(y_i \mid x)}{\pi_{\theta_{\text{old}}}(y_i \mid x)} \right)^{\frac{1}{|y_i|}} = \exp\left( \frac{1}{|y_i|} \sum_{t=1}^{|y_i|} \log \frac{\pi_\theta(y_{i,t} \mid x, y_{i,<t})}{\pi_{\theta_{\text{old}}}(y_{i,t} \mid x, y_{i,<t})} \right)
 $$
 
-并以 $$s_i(\theta)$$ 统一做整条序列的 PPO 风格裁剪（同时去掉 KL 惩罚）：
+并用一个简单数字体会它的“减震威力”：哪怕是一段只有 $$3$$ 个词的小序列，各词比率分别为 $$[0.90, 1.00, 1.80]$$（第 3 个词在 MoE 里偶然跳了专家），整条序列直接连乘是 $$0.90\times 1.00\times 1.80 = 1.62$$（要是放在 3000 词长思考链里连乘直接飙上天！）；而开 $$3$$ 次方算几何平均（即对数平均再取 $$\exp$$）得 $$s_i = 1.62^{1/3} \approx \mathbf{1.174}$$，稳稳落回 $$[0.8, 1.2]$$ 安全区！GSPO 正是以这个 $$s_i(\theta)$$ 统一做整条序列的 PPO 风格裁剪（同时去掉 KL 惩罚）：
 
 $$
 \mathcal{L}_{\text{GSPO}}(\theta) = \mathbb{E}\left[ \frac{1}{G}\sum_{i=1}^G \min\big( s_i(\theta)\hat{A}_i,\; \operatorname{clip}(s_i(\theta), 1-\epsilon, 1+\epsilon)\hat{A}_i \big) \right]
@@ -91,7 +93,7 @@ $$
 f(r_{i,t}) = \sigma\big(\tau \cdot (r_{i,t} - 1)\big) \quad \text{（非对称双侧构造平滑衰减系数，}\tau_{\text{pos}}\neq \tau_{\text{neg}}\text{）}
 $$
 
-具体而言，当某个 token 偏移过远时，其权重按平滑指数/Sigmoid 曲线软衰减而非突变归零；而序列内其余未偏移的 token 依然正常参与梯度更新，在统计几何上同时逼近“序列级一致（Sequence-Coherent）”与“token 级自适应（Token-Adaptive）”。
+具体而言，如果说 PPO Clip 像“车速超过 120 公里直接一剪刀切断油门线”的刚性断电开关，SAPO 就把它换成了“越偏离航道阻力越大的柔性减速带”：当某个 token 偏移过远时，其权重按平滑指数/Sigmoid 曲线软衰减而非突变归零；而序列内其余未偏移的 token 依然正常参与梯度更新，在统计几何上同时逼近“序列级一致（Sequence-Coherent）”与“token 级自适应（Token-Adaptive）”。
 
 <strong>SAPO 的缺点</strong>：引入了额外敏感超参数（正负两侧温度 $$\tau_{\text{pos}}, \tau_{\text{neg}}$$）；当极少数 token 发生严重漂移但整条序列整体尚可时，衰减曲线尾部参数调得过平缓容易残留噪声，调得过陡峭又退化为类似硬截断，多模态/异构任务下需重新标定温度。
 
@@ -105,9 +107,9 @@ $$
 
   - <strong>纵容高概率词</strong>：概率从 $$0.99$$ 跌至 $$0.80$$，分布发生灾难性崩塌，比值 $$r_t \approx 0.81$$ 却在 $$[0.8, 1.2]$$ 内安然无恙逃过一劫！
 
-<strong>改进方式</strong>：DPPO 放弃比率剪裁，直接对<strong>真实策略散度</strong>实施二值掩码约束 $$\mathcal{L}_{\text{DPPO}} = \mathbb{E}[\sum_t M_t^{\text{DPPO}} \cdot r_t \hat{A}_t]$$，其中 $$M_t^{\text{DPPO}} = \mathbb{I}[D(\pi_{\text{old}} \parallel \pi_\theta) \le \delta]$$。为避免显存里缓存 150k 维完整 logits 计算全词表 KL/TV，DPPO 提出仅凭采样 token 标量概率 $$p = \pi(y_t\mid s_t)$$ 就能算出的两种超轻量近似：
+<strong>改进方式</strong>：DPPO 放弃比率剪裁，直接对<strong>真实策略散度</strong>实施二值掩码约束 $$\mathcal{L}_{\text{DPPO}} = \mathbb{E}[\sum_t M_t^{\text{DPPO}} \cdot r_t \hat{A}_t]$$，其中 $$M_t^{\text{DPPO}} = \mathbb{I}[D(\pi_{\text{old}} \parallel \pi_\theta) \le \delta]$$。为避免显存里缓存 150k 维完整 logits 计算全词表 KL/TV，DPPO 提出仅凭采样 token 标量概率 $$p = \pi(y_t\mid s_t)$$ 就能算出的两种超轻量近似（物理意义就是把 15 万词表折叠成“<strong>抽中当前词（概率 $$p$$）</strong> vs <strong>其他 149,999 个未中词打包成一类（概率 $$1-p$$）</strong>”的二元分布）：
 
-  - <strong>Binary-TV</strong>：$$D_{\text{Binary-TV}} = |p_\theta - p_{\text{old}}| \in [0, 1]$$（把词表折叠为 $$\{y_t,\; V\setminus\{y_t\}\}$$ 两类）；
+  - <strong>Binary-TV</strong>：$$D_{\text{Binary-TV}} = |p_\theta - p_{\text{old}}| \in [0, 1]$$——拿上面例子一眼看透：$$10^{-5}\to 10^{-3}$$ 虽然比值是 $$100$$，但 Binary-TV 只有 $$|0.001 - 0.00001| = \mathbf{0.00099}$$（完全正常，不冤杀！）；而 $$0.99 \to 0.80$$ 比值才 $$0.81$$，Binary-TV 却猛跳到 $$|0.80 - 0.99| = \mathbf{0.19}$$（警报拉响，立即拦住！）；
 
   - <strong>Binary-KL</strong>：$$D_{\text{Binary-KL}} = p_{\text{old}}\log\frac{p_{\text{old}}}{p_\theta} + (1-p_{\text{old}})\log\frac{1-p_{\text{old}}}{1-p_\theta}$$（也可扩展为 Top-$$K$$ 散度）。
 
@@ -123,7 +125,14 @@ $$
 \nabla_\theta \log p_\theta(x) = \sum_{k=1}^{\infty} \frac{1}{k} \nabla_\theta \text{pass@}k(x) \;\approx\; \sum_{k=1}^{T} \frac{1}{k} \nabla_\theta \text{pass@}k(x) = \nabla_\theta J_{\text{MaxRL}}^{(T)}(x)
 $$
 
-可见传统 RL 只对应截断阶数 $$T=1$$ 的一阶近似！在工程实现上，MaxRL 在保留正样本组更新时<strong>按组内成功样本数（或平均通过率 $$p$$）归一化正梯度而非按总组大小 $$N$$ 归一化</strong>（相当于乘以 $$1/p$$ 加权，对应 $$\nabla \log p = \nabla p / p$$），令稀有的难题成功案例获得足够的探索放大梯度。
+{% hint style="warning" %}
+**直觉解码：为什么标准 RL 偏心“水题”，而 MaxRL 救回了奥赛难题？**
+
+假设练习册里有两道题，同组都抽 $$G=20$$ 次：简单题 A 通过率 $$p_A = 0.80$$（对了 16 次），奥赛难题 B 通过率只有 $$p_B = 0.05$$（费尽九牛二虎之力才蒙对 1 次）。在普通策略梯度里，更新目标直接正比于平均通过率 $$\nabla p$$，除以总样本数 $$20$$ 后，那唯一 1 次极度珍贵的难题灵感权重被淹没在 19 个零梯度或负梯度里；而 MaxRL 追求的是最大化 $$\log p$$，利用微积分链式法则 $$\nabla \log p = \frac{\nabla p}{p}$$，天然把稀有成功样本乘上了 $$\frac{1}{p_B} = 20$$ 倍的聚焦增益（相比简单题的 $$\frac{1}{p_A}=1.25$$ 整整突出了 $$16\times$$）！更奇妙的是，把 $$\log p = \log(1-(1-p))$$ 泰勒展开后，它恰好等价于把 $$k=1,2,3,\dots$$ 的 $$\text{pass@}k$$ 按 $$1/k$$ 加权求和——相当于让模型不仅练“一发入魂”，也练“给 $$k$$ 次机会必须攻克难题”！
+
+{% endhint %}
+
+因此可知传统 RL 只对应截断阶数 $$T=1$$ 的一阶近似；而在工程代码落地时，MaxRL 的正样本梯度直接<strong>按组内实际成功次数（等价于乘以 $$1/p$$）归一化</strong>，而不是按总组大小 $$N$$ 归一化，用极简改法就保住了低概率难题的探索梯度。
 
 <strong>MaxRL 的缺点</strong>：（1）当难题通过率极低（如 $$G=32$$ 仅成功 1 次，$$p=1/32$$）时，除以 $$p$$ 会使梯度方差显著增大，对噪声或误判（False Positive 错题混入）极度敏感，<strong>极度依赖高纯度零噪声的验证器</strong>；（2）一旦单步采样 $$G$$ 不够大、某题全错（$$0$$ 成功），依然无法提供更新信号，仍需较大计算预算才能充分兑现高阶 $$\text{pass@}k$$ 红利。
 
@@ -141,7 +150,7 @@ $$
 
 ### 八大后 GRPO 算法全景对比表
 
-**表 5.1　后 GRPO 八大策略优化算法核心改进与缺点横向对比**
+**表 6.1　后 GRPO 八大策略优化算法核心改进与缺点横向对比**
 
 | 算法 | 优化粒度 | 核心改进亮点 | 主要缺点 / 工程短板 |
 | :--- | :--- | :--- | :--- |
@@ -156,11 +165,11 @@ $$
 
 ## TRPO、DPPO 与 AReaL 的 Trust Region 统一视角
 
-理解强化学习算法演进有一条黄金主线——<strong>如何用低成本近似并落实“信任域（Trust Region）”约束</strong>（图 5.2）。策略梯度之所以在局部成立，前提是新旧策略足够接近，使得旧策略的状态访问分布 $$\rho^{\pi_{\text{old}}}(s)$$ 可以近似代替 $$\rho^{\pi_\theta}(s)$$，否则单调改进保证立即崩溃。
+理解强化学习算法演进有一条黄金主线——<strong>如何用低成本近似并落实“信任域（Trust Region）”约束</strong>（图 6.2）。策略梯度之所以在局部成立，前提是新旧策略足够接近，使得旧策略的状态访问分布 $$\rho^{\pi_{\text{old}}}(s)$$ 可以近似代替 $$\rho^{\pi_\theta}(s)$$，否则单调改进保证立即崩溃。
 
 ![](assets/s2-02-grpo-variants-2.svg)
 
-*图 5.2　Trust Region 约束在 LLM RL 中的四阶段演进：从二阶解析约束到解耦异步信任域*
+*图 6.2　Trust Region 约束在 LLM RL 中的四阶段演进：从二阶解析约束到解耦异步信任域*
 
 1.  <strong>TRPO（Trust Region Policy Optimization）</strong>：最严谨的经典信任域形式化：
 
@@ -182,7 +191,20 @@ $$
 \mathcal{L}_{\text{AReaL}}(\theta) = \mathbb{E}\Bigg[ \underbrace{\frac{\pi_{\text{prox}}(a_t\mid s_t)}{\pi_{\text{behav}}(a_t\mid s_t)}}_{\text{固定 IS 修正分布偏移}} \cdot \min\Big( \underbrace{\frac{\pi_\theta(a_t\mid s_t)}{\pi_{\text{prox}}(a_t\mid s_t)}}_{\text{相对最新 }\pi_{\text{prox}}\text{ 的信任域}}\hat{A}_t,\; \operatorname{clip}\Big(\frac{\pi_\theta}{\pi_{\text{prox}}}, 1-\epsilon, 1+\epsilon\Big)\hat{A}_t \Big) \Bigg]
 $$
 
-      这个精妙分解等价于：先把老策略 $$\pi_{\text{behav}}$$ 采样的样本通过前置 IS 权重重加权到当前起跑策略 $$\pi_{\text{prox}}$$ 的分布上（通常再对前置比率做温和截断防爆炸），然后在 $$\pi_{\text{prox}}$$ 周围建一个干净的局部信任域去迈出当前优化步！哪怕同一条轨迹混杂了 3 个不同版本策略生成的片段，AReaL 依然能稳健收敛。
+    {% hint style="warning" %}
+**直觉解码：“三天前画的老地图” vs “站在当前营地迈小步”**
+
+      公式里同时出现 $$\pi_{\text{behav}}$$、$$\pi_{\text{prox}}$$、$$\pi_\theta$$ 三个策略，记一个画面就不会混：
+
+      - $$\pi_{\text{behav}}$$ 是<strong>三天前派出去画草图的旧侦察兵</strong>（异步环境下数据在队列里放了好几轮）；
+
+      - $$\pi_{\text{prox}}$$ 是<strong>大部队此时此刻脚下站着的山腰大本营</strong>（本轮 Trainer 刚准备更新前的最新权重）；
+
+      - $$\pi_\theta$$ 是<strong>正准备向前试探迈出的半步</strong>。
+
+      前面那串分数 $$\frac{\pi_{\text{prox}}}{\pi_{\text{behav}}}$$ 只是一次静态折算系数（因为不含待优化的 $$\theta$$），把三天前的侦察草图按今天大本营的眼光称好权重；后面那串 $$\min(\dots)$$ 则以<strong>脚下的山腰大本营 $$\pi_{\text{prox}}$$</strong> 为圆心画 $$[0.8, 1.2]$$ 安全圆圈，保证迈出的每一步都紧贴今天最新的自己——彻底改掉了普通 PPO“死拿三天前山脚营地画圈”的毛病！
+
+    {% endhint %}
 
 {% hint style="info" %}
 **Agentic RL 场景差异**
@@ -214,7 +236,7 @@ $$
 
 ### 第 1 题（A13）：相比 GRPO，八大变体如何改进，各自有什么缺点？
 
-<strong>核心回答</strong>：详见表 5.1 的系统拆解。简言之：
+<strong>核心回答</strong>：详见表 6.1 的系统拆解。简言之：
 
   - <strong>Dr.GRPO</strong>：去 `std` 除数与长度偏置 $$\to$$ 缺点：全 0/全 1 组浪费算力、多任务尺度不稳；
 

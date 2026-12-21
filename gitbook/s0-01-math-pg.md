@@ -13,19 +13,42 @@
 
 {% endhint %}
 
-在深入 PPO、GRPO 及其后继算法之前，必须先夯实三条底层数学主线：第一条是分布度量（交叉熵、KL 散度与 MLE），它同时统治着监督微调（SFT）、在线蒸馏（OPD）与策略正则项；第二条是蒙特卡洛采样与分布纠偏（拒绝采样与重要性采样），它决定了离线数据复用与训推不一致纠偏的数学边界；第三条是策略梯度与价值评估的分工（Actor vs Critic），它解释了为何自回归语言生成天然排斥纯 Q-Learning 路线。
+打开任意一个现代 LLM RL 框架的训练循环代码，初学者的第一反应通常是头皮发麻：Loss 里一会儿塞进交叉熵和 $$D_{\mathrm{KL}}$$ 散度，一会儿冒出奇怪的比值 $$\rho_t$$，一会儿又对分数做减法 $$G_t - b(s_t)$$。其实剥开数学外衣，本章的四个小节分别只回答四个非常生活化的问题：
+
+1.  <strong>怎么衡量“学生和老师说话有多像”？</strong>（交叉熵、$$D_{\mathrm{KL}}$$ 散度与 MLE）
+
+2.  <strong>旧脑子写出来的草稿，换了新脑子还能直接拿来训练吗？</strong>（拒绝采样与重要性采样）
+
+3.  <strong>知道最终总分之后，应该朝哪个方向、按多大力度拧动每个词的概率旋钮？</strong>（策略梯度与 Baseline）
+
+4.  <strong>为什么大模型做 RL 非得用“选手 + 教练”双人组（Actor-Critic），而不用老游戏 AI 的纯打分表（DQN）？</strong>
 
 ## 交叉熵、KL 散度与 MLE 的统一视图
 
 ### 核心恒等式：从交叉熵到 KL 散度
 
-设真实数据分布（或参考/教师分布）为 $$p(x)$$，模型参数化分布为 $$q_\theta(x)$$。信息论中三个基础量分别定义为：
+设真实数据分布（或参考/教师分布）为 $$p(x)$$，模型参数化分布为 $$q_\theta(x)$$。信息论中三个基础量分别定义为（下文推导与直觉算例中的 $$\log$$ 均指自然对数 $$\ln$$，单位为 nats）：
 
-  - <strong>信息熵</strong>（Entropy）：$$H(p) = -\sum_x p(x)\log p(x)$$，度量分布 $$p$$ 自身的不确定性；
+  - <strong>信息熵</strong>（Entropy）：$$H(p) = -\sum_x p(x)\log p(x)$$，度量分布 $$p$$ 自身“固有有多难猜”；
 
-  - <strong>交叉熵</strong>（Cross-Entropy）：$$H(p, q_\theta) = -\sum_x p(x)\log q_\theta(x)$$，度量用编码分布 $$q_\theta$$ 去编码真实分布 $$p$$ 所需的平均比特数；
+  - <strong>交叉熵</strong>（Cross-Entropy）：$$H(p, q_\theta) = -\sum_x p(x)\log q_\theta(x)$$，度量“如果用学生 $$q_\theta$$ 的猜词习惯去应付真实老师 $$p$$”，平均要承受多少惊讶度；
 
-  - <strong>前向 KL 散度</strong>（Forward KL）：$$D_{\mathrm{KL}}(p \parallel q_\theta) = \sum_x p(x)\log \frac{p(x)}{q_\theta(x)}$$。
+  - <strong>前向 KL 散度</strong>（Forward KL）：$$D_{\mathrm{KL}}(p \parallel q_\theta) = \sum_x p(x)\log \frac{p(x)}{q_\theta(x)}$$，度量“学生和老师之间纯粹因为见解不同而多出来的惩罚差距”。
+
+{% hint style="warning" %}
+**直觉解码：两字词表算透 $$H(p)$$、$$H(p, q_\theta)$$ 和 $$D_{\mathrm{KL}}$$ 散度**
+
+假设世界上一共只有两个词 `["猫", "狗"]`，老师心中标准概率是 $$p = [0.8, 0.2]$$，刚起步的学生胡乱平分概率 $$q_\theta = [0.5, 0.5]$$：
+
+  - <strong>老师的固有难度（熵）</strong>：$$H(p) = -(0.8\ln 0.8 + 0.2\ln 0.2) \approx 0.500$$（即便完全照着标准答案猜，因为世界本身有随机性，仍躲不掉这 $$0.500$$ 份不确定性）；
+
+  - <strong>学生的总惊讶度（交叉熵）</strong>：$$H(p, q_\theta) = -(0.8\ln 0.5 + 0.2\ln 0.5) = \ln 2 \approx 0.693$$；
+
+  - <strong>学生多缴的“蠢税”（KL 散度）</strong>：$$D_{\mathrm{KL}}(p \parallel q_\theta) = 0.8\ln\frac{0.8}{0.5} + 0.2\ln\frac{0.2}{0.5} \approx \mathbf{0.193}$$，正好等于 $$0.693 - 0.500$$！
+
+你看：<strong>老师自己的考试题难度 $$H(p)=0.500$$ 是写死的，学生参数 $$\theta$$ 改不了它</strong>；所以不管你想让学生的总惊讶度（交叉熵 $$0.693$$）降下来，还是让“蠢税”（KL 散度 $$0.193$$）归零，还是直接把老师口中样本的似然概率调到最大（MLE：<em>Maximum Likelihood Estimation</em>，直译就是“让真题在学生嘴里说出来的概率尽量大”），三者在调参上做的根本是同一件事！
+
+{% endhint %}
 
 将对数拆开，立刻得到三者之间的核心恒等式：
 
@@ -48,19 +71,25 @@ $$
 
 ### Forward KL 与 Reverse KL 的行为差异
 
-在对齐与蒸馏中，KL 散度的不对称性（$$D_{\mathrm{KL}}(p \parallel q) \neq D_{\mathrm{KL}}(q \parallel p)$$）会造成截然不同的优化动力学（图 1.1）：
+在对齐与蒸馏中，KL 散度的不对称性（$$D_{\mathrm{KL}}(p \parallel q) \neq D_{\mathrm{KL}}(q \parallel p)$$）会造成截然不同的优化动力学（图 2.1）：
 
 ![](assets/s0-01-math-pg-1.svg)
 
-*图 1.1　Forward KL（Mode-Covering，避免漏掉任何 $$p>0$$ 的区域）与 Reverse KL（Mode-Seeking，锁定高概率主峰、抑制尾部幻觉）的行为对比*
+*图 2.1　Forward KL（Mode-Covering，避免漏掉任何 $$p>0$$ 的区域）与 Reverse KL（Mode-Seeking，锁定高概率主峰、抑制尾部幻觉）的行为对比*
 
-  - <strong>Forward KL（Mode-Covering，均值覆盖）</strong>：$$D_{\mathrm{KL}}(p \parallel q_\theta) = \E_{x \sim p}[\log \frac{p(x)}{q_\theta(x)}]$$。只要真实分布 $$p(x) > 0$$ 而模型给出 $$q_\theta(x) \to 0$$，惩罚就会趋于 $$+\infty$$。因此 SFT（MLE）倾向于把概率质量摊平到所有可能模式上，容易对长尾噪声或低质区域分配冗余概率。
+  - <strong>Forward KL（Mode-Covering，怕漏题的老好人）</strong>：$$D_{\mathrm{KL}}(p \parallel q_\theta) = \E_{x \sim p}[\log \frac{p(x)}{q_\theta(x)}]$$。注意最外层的采样主体是<strong>老师 $$p$$</strong>：老师把所有真题考纲里的写法都拎出来考一遍，只要老师认为某写法 $$p(x) > 0$$ 而学生给的概率 $$q_\theta(x) \to 0$$，惩罚 $$\log(p/q)$$ 就会冲向 $$+\infty$$！学生被吓得不敢丢掉任何一个角落，只好“大水漫灌”地把概率摊成一张宽胖的大饼（如图 2.1(a) 红线）——结果往往在两个正确主峰之间的无效荒漠里也分了不少概率，成了大模型爱胡说（幻觉）的温床。
 
-  - <strong>Reverse KL（Mode-Seeking，寻峰锁定）</strong>：$$D_{\mathrm{KL}}(q_\theta \parallel p) = \E_{x \sim q_\theta}[\log \frac{q_\theta(x)}{p(x)}]$$。期望是在当前策略 $$q_\theta$$ 下采样的：只要 $$q_\theta(x) \approx 0$$，即使 $$p(x) > 0$$ 也不产生惩罚；反之若模型在 $$p(x) \approx 0$$ 处输出了高概率，惩罚立即爆炸。因此 RLHF、GRPO 的 KL 正则与 On-Policy Distillation（OPD）普遍采用 Reverse KL，促使策略聚焦于高精度推理模式。
+  - <strong>Reverse KL（Mode-Seeking，专攻稳妥主峰的偏科生）</strong>：$$D_{\mathrm{KL}}(q_\theta \parallel p) = \E_{x \sim q_\theta}[\log \frac{q_\theta(x)}{p(x)}]$$。这次把采样主角换成了<strong>学生 $$q_\theta$$</strong>：只要学生自己不去踩某个写法（$$q_\theta(x) \approx 0$$），即便老师其实还会另一种写法（$$p(x) > 0$$），学生根本采样不到它，惩罚就是 $$0$$；相反，如果学生胆敢在老师认为胡扯的地方（$$p(x) \approx 0$$）给高概率，惩罚当场爆炸！因此 RL 正则与 On-Policy Distillation（OPD）普遍用 Reverse KL，逼着学生主动锁定老师最有把握的精准推理峰（图 2.1(b) 绿线）。
 
 ### KL 散度的蒙特卡洛无偏估计（Schulman $$k_1, k_2, k_3$$）
 
-在 LLM RL 中，词汇表规模 $$|V|$$ 动辄 $$128\text{k}\sim 152\text{k}$$，且序列长度为 $$T$$，我们通常只在采样出的 token $$y_t \sim \pi_\theta$$ 上计算点估计，而非对全词表求和。设比率 $$r_t = \frac{\pi_{\text{ref}}(y_t \mid s_t)}{\pi_\theta(y_t \mid s_t)}$$，常用的三个局部估计量（John Schulman 提出）为：
+在 LLM RL 中，词表规模 $$|V|$$ 动辄 $$128\text{k}\sim 152\text{k}$$。如果在长思维链每个位置上都把 15 万个词的概率全拉出来算一遍精确 $$D_{\mathrm{KL}}$$，显存与算力开销极大。工程上只在当前真实采样出来的那个 token $$y_t \sim \pi_\theta$$ 上做“单点抽样估计”。设<strong>老模型与新模型对同一个采样词的概率比</strong>为：
+
+$$
+r_t = \frac{\pi_{\text{ref}}(y_t \mid s_t)}{\pi_\theta(y_t \mid s_t)}
+$$
+
+注意它的直觉含义：如果训练后新模型更偏爱这个词（$$\pi_\theta$$ 翻倍），那么 $$r_t = 0.5 < 1$$；如果新模型疏远了这个词（$$\pi_\theta$$ 减半），那么 $$r_t = 2.0 > 1$$；两模型一模一样时 $$r_t = 1$$。John Schulman 总结了三种最常用的单点估计器：
 
 | 估计量 | 公式（对 $$D_{\mathrm{KL}}(\pi_\theta \parallel \pi_{\text{ref}})$$） | 期望是否无偏 | 方差与非负性特性 |
 | :--- | :--- | :--- | :--- |
@@ -68,20 +97,31 @@ $$
 | $$k_2$$ | $$\frac{1}{2}(\log r_t)^2$$ | 有偏（二阶近似） | 恒非负，对小偏移方差低，大偏移近似失准 |
 | $$k_3$$ | $$(r_t - 1) - \log r_t$$ | <strong>无偏</strong> | 利用恒等式 $$\E_{\pi_\theta}[r_t - 1]=0$$（control variate）减方差，且由 $$\log r \le r-1$$ 知<strong>恒非负</strong> |
 
+{% hint style="warning" %}
+**直觉解码：为什么 $$k_3 = (r_t - 1) - \log r_t$$ 多加了个 $$(r_t - 1)$$ 就既不跑偏又永不为负？**
+
+很多初学者第一次在 GRPO 代码里看到 `(ref_prob / prob - 1) - log(ref_prob / prob)` 都觉得一头雾水：明明求 KL 只需要算 $$\mathbb{E}[-\log r_t]$$（即 $$k_1$$），多加一个 $$(r_t - 1)$$ 不会算歪吗？答案是<strong>不仅算不歪，还是神来之笔</strong>：
+
+1.  <strong>它的总期望严格等于 0</strong>：对当前策略采样求期望时，$$\E_{y_t \sim \pi_\theta}[r_t] = \sum_{y_t} \pi_\theta(y_t) \frac{\pi_{\text{ref}}(y_t)}{\pi_\theta(y_t)} = \sum_{y_t} \pi_{\text{ref}}(y_t) = 1$$！所以 $$\mathbb{E}[r_t - 1] = 1 - 1 = 0$$，加进去在平均意义上完全不改变真实 KL；
+
+2.  <strong>它刚好消掉了负值和剧烈抖动（带数字秒懂）</strong>：假设初始参考概率 $$\pi_{\text{ref}} = 0.2$$。如果某一步采样出来的词被新模型改弱成了 $$\pi_\theta = 0.1$$，则 $$r_t = 2.0$$：此时朴素 $$k_1 = -\ln 2 = \mathbf{-0.693}$$（监控里看到“负数 KL”非常反直觉！），而 $$k_3 = (2.0 - 1) - \ln 2 = \mathbf{+0.307} \ge 0$$；如果被加强成 $$\pi_\theta = 0.4$$（$$r_t = 0.5$$），$$k_1 = +0.693$$，而 $$k_3 = -0.5 + 0.693 = \mathbf{+0.193}$$。利用基础不等式 $$r - 1 \ge \ln r$$（仅在 $$r=1$$ 时取等号 0），$$k_3$$ 在<strong>每一个单独的 token 上都严格非负</strong>，就像给 $$k_1$$ 的大幅正负摆动装上了双向减震器！
+
+{% endhint %}
+
 {% hint style="danger" %}
 **常见误区**
 
-$$k_3$$ 作为损失项直接对 $$\theta$$ 求梯度时存在一个经典陷阱：如果在 $$r_t = \frac{\pi_{\text{ref}}}{\pi_\theta}$$ 中不慎截断或错误计算梯度流，或者在低概率尾部出现 $$r_t \gg 1$$ 的极端比值，$$k_3$$ 对 $$\theta$$ 的直接反向传播梯度 $$\nabla_\theta k_3 = (1 - r_t)\nabla_\theta \log \pi_\theta$$ 会出现梯度尖峰——这正是 DeepSeek-V3.2 引入 Unbiased KL Estimate 修正的原因（第 4.3节与第 6.3节将详细推导）。
+$$k_3$$ 作为损失项直接对 $$\theta$$ 求梯度时存在一个经典陷阱：如果在 $$r_t = \frac{\pi_{\text{ref}}}{\pi_\theta}$$ 中不慎截断或错误计算梯度流，或者在低概率尾部出现 $$r_t \gg 1$$ 的极端比值，$$k_3$$ 对 $$\theta$$ 的直接反向传播梯度 $$\nabla_\theta k_3 = (1 - r_t)\nabla_\theta \log \pi_\theta$$ 会出现梯度尖峰——这正是 DeepSeek-V3.2 引入 Unbiased KL Estimate 修正的原因（第 5.3节与第 7.3节将详细推导）。
 
 {% endhint %}
 
 ## 蒙特卡洛方法：Importance Sampling 与 Rejection Sampling
 
-RL 的目标函数本质上是期望回报 $$J(\theta) = \E_{\tau \sim \pi_\theta}[R(\tau)]$$。当无法解析枚举全轨迹空间时，我们依赖蒙特卡洛（Monte Carlo, MC）采样来近似期望及其梯度。但在实际 LLM RL 中，采样策略（行为策略 $$\mu$$，如推理引擎旧权重 $$\pi_{\theta_{\text{old}}}$$ 或专家参考策略）往往与待优化策略 $$\pi_\theta$$ 不完全一致，这就引出了两种核心的 MC 纠偏范式（图 1.2）。
+RL 的目标函数本质上是期望回报 $$J(\theta) = \E_{\tau \sim \pi_\theta}[R(\tau)]$$。当无法解析枚举全轨迹空间时，我们依赖蒙特卡洛（Monte Carlo, MC）采样来近似期望及其梯度。但在实际 LLM RL 中，采样策略（行为策略 $$\mu$$，如推理引擎旧权重 $$\pi_{\theta_{\text{old}}}$$ 或专家参考策略）往往与待优化策略 $$\pi_\theta$$ 不完全一致，这就引出了两种核心的 MC 纠偏范式（图 2.2）。
 
 ![](assets/s0-01-math-pg-2.svg)
 
-*图 1.2　LLM RL 中的两类核心蒙特卡洛分布纠偏路径：拒绝采样（筛选子集）与重要性采样（重加权）*
+*图 2.2　LLM RL 中的两类核心蒙特卡洛分布纠偏路径：拒绝采样（筛选子集）与重要性采样（重加权）*
 
 ### 重要性采样（Importance Sampling, IS）与有效样本量
 
@@ -90,6 +130,13 @@ RL 的目标函数本质上是期望回报 $$J(\theta) = \E_{\tau \sim \pi_\thet
 $$
 \E_{\tau \sim p}[f(\tau)] = \int p(\tau) f(\tau) d\tau = \int q(\tau) \frac{p(\tau)}{q(\tau)} f(\tau) d\tau = \E_{\tau \sim q}\left[ \frac{p(\tau)}{q(\tau)} f(\tau) \right]
 $$
+
+{% hint style="warning" %}
+**直觉解码：在篮球队门口统计全校平均身高**
+
+假设你想算全校同学（目标分布 $$p$$）的平均身高 $$f(\tau)$$，可惜偷懒只蹲在篮球馆门口抽样调查（行为策略 $$q$$）。可想而知，篮球队员（2 米大高个）在你手里占的比例比全校实际比例高出整整 $$5$$ 倍！直接求平均一定会严重虚高。怎么办？不用重采——你只需要给每个受访者的身高乘一个纠偏权重 $$w = p(\tau)/q(\tau)$$：把篮球队员那条样本的话语权按 $$1/5$$ 打折，把路过的普通同学样本话语权放大，加权平均后就能恢复出跟全校普查一模一样的无偏估计！在 RL 里，旧模型生成的数据就是“篮球馆门口的问卷”，$$\rho(\tau) = \pi_\theta / \mu$$ 就是那张纠偏打折票。
+
+{% endhint %}
 
 <strong>为什么 LLM RL 离不开 IS，却又极度忌惮序列级 IS？</strong>
 
@@ -103,7 +150,7 @@ $$
 
       在长思维链（$$T=4096\sim 32768$$）下，即使每个 token 只有 $$0.2\%$$ 的平均偏移（$$1.002^{4096} \approx 3610$$），连乘比率也会呈指数级爆炸或坍缩为 0！
 
-  - <strong>有效样本量（Effective Sample Size, ESS）</strong>：设归一化权重 $$\tilde{w}_i = \frac{w_i}{\sum_j w_j}$$，则 $$\text{ESS} = \frac{1}{\sum_{i=1}^N \tilde{w}_i^2}$$。当少数样本吞噬几乎全部权重时，$$\text{ESS} \to 1$$，梯度估计方差无穷大。因此 PPO/GRPO 在工程上退而求其次，使用<strong>一阶近似的逐 token 局部 IS 比率</strong> $$\rho_t = \frac{\pi_\theta(y_t\mid s_t)}{\mu(y_t\mid s_t)}$$（其理论合法性依赖于策略与旧策略距离很近时的状态分布近似 $$\rho^{\pi_\theta}(s) \approx \rho^\mu(s)$$），或者采用 GSPO 的<strong>长度归一化几何平均</strong> $$\left(\prod_t \rho_t\right)^{1/T}$$ 与 CISPO/TIS 的截断技术来驯服方差。
+  - <strong>有效样本量（Effective Sample Size, ESS）</strong>：设归一化权重 $$\tilde{w}_i = \frac{w_i}{\sum_j w_j}$$，则 $$\text{ESS} = \frac{1}{\sum_{i=1}^N \tilde{w}_i^2}$$。直观理解：假设一个 batch 共有 $$4$$ 条轨迹，归一化权重严重倾斜成 $$[0.97, 0.01, 0.01, 0.01]$$，代入得 $$\text{ESS} = \frac{1}{0.9409 + 0.0003} \approx \mathbf{1.06}$$——明明烧了 4 份昂贵 GPU 推理算力，实际起作用的几乎只有 1 条样本，梯度被那条幸运/不幸样本彻底垄断！因此 PPO/GRPO 在工程上退而求其次，使用<strong>一阶近似的逐 token 局部 IS 比率</strong> $$\rho_t = \frac{\pi_\theta(y_t\mid s_t)}{\mu(y_t\mid s_t)}$$（当新旧策略相近时状态访问分布近似相等 $$\rho^{\pi_\theta}(s) \approx \rho^\mu(s)$$），或者采用 GSPO 的<strong>长度归一化几何平均</strong> $$\left(\prod_t \rho_t\right)^{1/T}$$ 与 CISPO/TIS 的截断技术来驯服方差。
 
 ### 算例 1：序列级 IS 的方差爆炸计算
 
@@ -139,11 +186,24 @@ $$
 
 其中 $$G_t = \sum_{k=t}^T \gamma^{k-t} r_k$$ 为未来折扣回报（LLM 单轮推理通常取 $$\gamma=1$$ 且仅在 EOS 处给出终局奖励 $$R(\tau)$$，故 $$G_t \equiv R(\tau)$$）。
 
+{% hint style="warning" %}
+**直觉解码：把 REINFORCE 拆成“方向盘”和“油门”**
+
+公式右边相乘的两个东西各自有极度直白的分工：
+
+  - $$\nabla_\theta \log \pi_\theta(a_t \mid s_t)$$ 是<strong>方向盘</strong>：它只看第 $$t$$ 步挑出的词 $$a_t$$，告诉权重参数“往哪边微微一拧就能让这个词下次更容易冒出来”；
+
+  - $$G_t$$ 是<strong>带正负号的油门</strong>：如果整题算对了（$$G_t > 0$$），就顺着方向盘用力踩油门提高概率；如果算错了（$$G_t < 0$$），就挂倒挡反方向拧，把错词概率压下去。
+
+{% endhint %}
+
 为了大幅降低蒙特卡洛梯度方差而不引入偏差，可以在 $$G_t$$ 中减去任意仅依赖状态 $$s_t$$（不依赖当前动作 $$a_t$$）的<strong>基线函数 $$b(s_t)$$</strong>：
 
 $$
 \E_{a_t \sim \pi_\theta(\cdot \mid s_t)}\big[ b(s_t) \nabla_\theta \log \pi_\theta(a_t \mid s_t) \big] = b(s_t) \sum_{a_t} \pi_\theta(a_t \mid s_t) \frac{\nabla_\theta \pi_\theta(a_t \mid s_t)}{\pi_\theta(a_t \mid s_t)} = b(s_t) \nabla_\theta \underbrace{\sum_{a_t} \pi_\theta(a_t \mid s_t)}_{= 1} = 0
 $$
+
+别被连等号吓到——最后两步的白话翻译只有一句话：<strong>无论参数怎么调，词表里所有词的概率加起来永远死死等于 $$1$$，常数 $$1$$ 求导一定等于 $$0$$！</strong>在具体效果上，假设同一题的两个回答分别拿了 $$R_A = +1$$（很差）和 $$R_B = +10$$（极好）：如果不减 Baseline，两个回答居然都要被正向鼓励；减去均值 $$b = 5.5$$ 后，二者的权重变成 $$A_A = -4.5$$ 与 $$A_B = +4.5$$，立竿见影变成“狠压 $$A$$、猛抬 $$B$$”！
 
 {% hint style="warning" %}
 **关键点**
@@ -154,17 +214,17 @@ $$
 
 ## 为什么用 Actor-Critic 而不是纯 Critic？
 
-这是强化学习落地到 LLM 时最先被问到、也最体现算法与架构直觉的核心问题（图 1.3）。
+这是强化学习落地到 LLM 时最先被问到、也最体现算法与架构直觉的核心问题（图 2.3）。
 
 ![](assets/s0-01-math-pg-3.svg)
 
-*图 1.3　纯 Critic（Value-Based）、Actor-Critic（PPO）与 Critic-Free（GRPO）三种 RL 架构范式对比*
+*图 2.3　纯 Critic（Value-Based）、Actor-Critic（PPO）与 Critic-Free（GRPO）三种 RL 架构范式对比*
 
 纯 Critic 方法（如 DQN、Q-Learning、SARSA）试图仅学习动作价值函数 $$Q_\phi(s_t, a_t)$$，然后通过贪心策略 $$\pi(s_t) = \argmax_{a \in \mathcal{A}} Q_\phi(s_t, a)$$ 导出动作。将其直接套用到 LLM 存在四大根本障碍：
 
 1.  <strong>动作空间与序列空间的组合爆炸</strong>：如果在序列级把整条回答 $$y$$ 视为单个动作，$$\mathcal{A} = V^T$$（例如 $$150000^{4096}$$），根本不可能求 $$\argmax_y Q(x, y)$$；即便拆解到 token 级，每生成一个 token 也需要在自回归分支上结合温度采样或束搜索维护多步前瞻价值，且无法原生给出平滑的概率分布来施加 $$D_{\mathrm{KL}}(\pi_\theta \parallel \pi_{\text{ref}})$$ 约束（防止语言退化成乱码）。
 
-2.  <strong>自举过估计与“致命三元组”（Deadly Triad）</strong>：纯 Critic 依赖时序差分（TD）自举目标 $$r_t + \gamma \max_{a'} Q_{\phi^-}(s_{t+1}, a')$$。在函数逼近（千亿参数 Transformer）+ 自举（Bootstrapping）+ 离策略（Off-Policy）同时成立时，极易发生价值过估计（Maximization Bias）与发散崩溃；LLM 生成长度高达数万 token，TD 误差逐级回传极难稳定。
+2.  <strong>自举过估计与“致命三元组”（Deadly Triad）</strong>：纯 Critic 依赖时序差分（TD）自举目标 $$r_t + \gamma \max_{a'} Q_{\phi^-}(s_{t+1}, a')$$——用人话说就是<strong>“左脚踩右脚地拿自己尚不靠谱的下一步估值去教自己这一步”</strong>。在函数逼近（千亿参数 Transformer）+ 自举（Bootstrapping）+ 离策略（Off-Policy）这三件事同时凑齐时，估值偏差会像回音室一样循环放大直至发散崩溃；LLM 生成长度高达数万 token，TD 误差逐级回传极难稳定。
 
 3.  <strong>无法显式控制探索—利用与 KL 信任域</strong>：纯 Critic 的 $$\epsilon$$-greedy 探索在自然语言词表上极其低效（随机选一个词直接破坏语法与推理链）；而 Actor 显式参数化连续策略 $$\pi_\theta(y_t \mid s_t)$$，既能通过温度/Softmax 维持语义连贯探索，又能直接施加 PPO Clipping 或 KL 惩罚保证平滑演化。
 
@@ -224,7 +284,7 @@ $$
 
   - <strong>追问 2：如果把 KL 散度当成损失函数做 Monte Carlo 估计，直接写 $$\log \pi_\theta - \log \pi_{\text{ref}}$$ 行不行？</strong>
 
-      答：这就是 $$k_1$$ 估计量。它的期望确实等于真实 KL，但单个 token 上可能为负且方差很大（不能直接当作非负正则监控指标，也不适合作为逐 token 惩罚奖励）。工程上普遍用 Schulman 的 $$k_3 = r - 1 - \log r$$（其中 $$r = \pi_{\text{ref}}/\pi_\theta$$），它既严格非负又无偏、方差显著更低；但在直接对其求梯度时需警惕尾部大比值梯度尖峰（见第 4.3节）。
+      答：这就是 $$k_1$$ 估计量。它的期望确实等于真实 KL，但单个 token 上可能为负且方差很大（不能直接当作非负正则监控指标，也不适合作为逐 token 惩罚奖励）。工程上普遍用 Schulman 的 $$k_3 = r - 1 - \log r$$（其中 $$r = \pi_{\text{ref}}/\pi_\theta$$），它既严格非负又无偏、方差显著更低；但在直接对其求梯度时需警惕尾部大比值梯度尖峰（见第 5.3节）。
 
   - <strong>Agentic RL 差异</strong>：在 Agent 多轮交互轨迹中，轨迹概率分解为 $$\pi_\theta(\tau) \cdot P_{\text{env}}(\tau)$$。环境观测 $$o_t$$ 的概率只属于 $$P_{\text{env}}$$，因此在计算策略间 KL 散度或交叉熵损失时，<strong>必须对所有用户/环境观测 token 施加 Loss Mask（$$m_t = 0$$）</strong>，只对模型自己输出的 Action/Thought token 累计 KL。
 

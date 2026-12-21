@@ -8,7 +8,7 @@
 
 | 阶段 | 核心主题 | 建议时长 |
 | :--- | :--- | :--- |
-| 0. 数学与 RL 基石 | 信息论、KL/MLE、MC/IS、Actor-Critic、Reward 与探索 | 2 周 |
+| 0. 直观入门与数学基石 | 四阶段全景与手算直觉、KL/MLE、MC/IS、Actor-Critic、Reward | 2–3 周 |
 | 1. 偏好对齐与蒸馏 | DPO 隐式奖励与 Reward Hacking、On-Policy Distillation | 1 周 |
 | 2. 策略优化算法族 $$\star$$ | PPO/GRPO 核心机制、Dr.GRPO/DAPO/GSPO/CISPO/SAPO/DPPO/MaxRL/SimKO | 2–3 周 |
 | 3. MoE RL 与推理边界 | 训推不一致（R3/TIS/IcePop）、DeepSeek R1$$\to$$V3.2/V4、ProRL 边界 Scaling | 2 周 |

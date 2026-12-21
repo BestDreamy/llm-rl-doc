@@ -9,7 +9,9 @@
 \end{itemize}
 \end{goal}
 
-在确立了概率度量与策略梯度基石后，本章聚焦大模型强化学习最核心的两个基准算法：\textbf{PPO（Proximal Policy Optimization）}与 \textbf{GRPO（Group Relative Policy Optimization）}。工程实践中，几乎所有现代推理与对齐优化器（DAPO、GSPO、CISPO、DPPO、AReaL）都是在修改这两者的 Advantage 归一化、Clipping 边界或 KL 项。因此，把 PPO 和 GRPO 的每一项数学符号拆透，是读懂后续所有前沿算法的必经之路。
+想象一个经典工程难题：你想用强化学习提升 72B 大模型的数学解题水平，照着教科书搭好 PPO，一开机显存直接炸穿——因为光是为了给模型当“教练”打基线分，你就得再塞进一个 72B 的 Critic 网络！2024 年底，DeepSeek 团队问了一个极具魄力的问题：\textbf{“既然每道数学题我都让模型自己做 $G$ 遍草稿，直接拿这 $G$ 遍的平均分当基线不就行了？干嘛还要花一倍显存养那个昂贵的 Critic 教练？”}——GRPO 就此诞生，并彻底点燃了推理大模型的开源狂潮。
+
+今天业界几乎所有前沿推理优化器（Dr.GRPO、DAPO、GSPO、CISPO、DPPO、AReaL），追根溯源都是在修改 PPO 与 GRPO 中的四个拧巴零件：\textbf{怎么减基线与除标准差、怎么取 \code{min} 划安全栏杆、还要不要牵着 KL 安全绳、以及四个关键超参数怎么拨}。本章把这两个基准算法的每一颗螺丝拆给你看。
 
 \section{Advantage 估计：从 PPO 的 GAE 到 GRPO 组相对优势}
 \label{s2-01:sec-advantage}
@@ -25,6 +27,14 @@
 \hat{A}_t^{\text{GAE}(\gamma, \lambda)} = \sum_{l=0}^{T-t-1} (\gamma \lambda)^l \delta_{t+l}
 \]
 在标准单轮 LLM RLHF 中，常取 $\gamma = 1$（无时间折扣，避免偏向过短回答）、$\lambda \in [0.95, 1.0]$；中间 token 的瞬时奖励 $r_t$ 仅为可选的逐 token KL 惩罚 $-\beta \log\frac{\pi_\theta}{\pi_{\text{ref}}}$，而主任务奖励 $R(x, y)$ 仅在终局 EOS token 处给出。此外，工程上通常会对整个 mini-batch 内的 $\hat{A}_t$ 再做一次全局白化（Whiten：减均值除标准差）以稳定梯度尺度。
+
+\begin{intuition}[：看懂 TD 残差 $\delta_t$ 和 GAE 滑块 $\lambda$]
+把 Critic $V_\phi(s_t)$ 想象成考场边紧盯草稿纸的阅卷教练：
+\begin{itemize}
+  \item \textbf{$\delta_t$ 是每写一个词产生的“瞬时惊喜度”}：看到第 $t$ 步时教练原本觉得你这题能拿 $0.60$ 分（$V(s_t)=0.60$）；等你顺手写下一个漂亮的辅助线词 $y_t$ 来到第 $t+1$ 步，教练眼睛一亮把预期调高到 $0.75$ 分（$V(s_{t+1})=0.75$），多出来的 $+0.15$ 就是 $\delta_t$！
+  \item \textbf{$\lambda$ 是“信眼前估算还是信最终交卷总分”的调节滑块}：取 $\lambda=0$ 时，只信教练刚给的眼前这 $+0.15$，稳重但万一教练看走眼就全偏（高偏差）；取 $\lambda=1$ 时，把从头到尾每一步的 $\delta$ 加起来，前一项的 $+V(s_{t+1})$ 和后一项的 $-V(s_{t+1})$ 互相消掉，恰好退化成“最终交卷总分 $R$ 减起点预期 $V(s_t)$”，准但随机性极大（高方差）；工程取 $\lambda=0.95$，把后面第 $l$ 步的惊喜度按 $0.95^l$ 缓缓打折累加，既享用了终局真相又驯服了抖动！
+\end{itemize}
+\end{intuition}
 
 \subsection{GRPO 中的组相对优势：为什么要减 Baseline，一定要除以 std 吗？}
 
@@ -124,16 +134,24 @@ $\hat{A}_t < 0$ & $r_t > 1+\epsilon$ & $r_t \hat{A}$（负得多） & $(1+\epsil
 
 如果不小心去掉了 $\min$、只保留 $\clip(r_t)\hat{A}_t$：在 $\hat{A}_t > 0$ 且 $r_t < 1-\epsilon$（或 $\hat{A}_t < 0$ 且 $r_t > 1+\epsilon$）时，一旦模型在多步更新中偏离到错误一侧，梯度反而被卡死为 0，模型永远无法自我纠正！
 
+\begin{intuition}[：拿笔带入 $r_t = 1.5$，秒懂为什么 $\min$ 会“放走坏动作、拦住好动作”]
+设定裁剪区间为 $[0.8, 1.2]$（即 $\epsilon = 0.2$），假设某个词目前的概率已经暴涨到旧模型的 $1.5$ 倍（$r_t = 1.5 > 1.2$），分别看两种命运：
+\begin{itemize}
+  \item \textbf{情景 1（它是好词，$\hat{A}=+1.0$）}：未裁剪项 $r_t \hat{A} = +1.5$，裁剪项 $\clip(1.5)\hat{A} = +1.2$。$\min(+1.5, +1.2)$ 挑中常数 $\mathbf{+1.2}$——既然好词已经涨过 $20\%$ 安全线了，梯度立刻变成 $0$，\textbf{叫它适可而止，别把所有概率全吸干！}
+  \item \textbf{情景 2（它是坏词，$\hat{A}=-1.0$）}：未裁剪项 $r_t \hat{A} = -1.5$，裁剪项 $\clip(1.5)\hat{A} = -1.2$。注意负数大小比较：$\mathbf{-1.5 < -1.2}$！于是 $\min(-1.5, -1.2)$ 坚定地选中了\textbf{未被裁剪的 $-1.5$}——既然你是个坏词还敢逆势偷涨到 $1.5$ 倍，门都没有！不仅不截断，还保留完整梯度全力一巴掌拍回来！（反观如果当年傻傻没写 $\min$ 只写了 $\clip$，就会选中 $-1.2$ 把梯度冻死成 $0$，彻底放纵坏词赖在 $1.5$ 倍位置上！）
+\end{itemize}
+\end{intuition}
+
 \subsection{如果不 Clip 会发生什么？以及 CISPO 的做法}
 
 \textbf{如果不 Clip（纯无约束策略梯度 / REINFORCE with IS）}：
 当复用同一批 Rollout 做多轮更新（$\mu > 1$）或遭遇异步/训推不一致时，个别低概率探索 token 的 $r_t(\theta)$ 可飙升至数十甚至上百。这会引发三连崩溃：（1）状态访问分布近似 $\rho^{\pi_\theta}(s) \approx \rho^{\pi_{\text{old}}}(s)$ 失效，一阶梯度方向不再保证性能单调提升；（2）大梯度步长直接打坏主干表示，模型迅速输出乱码或重复循环；（3）在极罕见高回报样本上步子迈得过大，瞬间把熵压到接近 0。
 
-\textbf{CISPO（Clipped Importance Sampling Policy Optimization，MiniMax-M1）}则指出了标准 PPO Clip 的另一面缺陷：\textbf{当 $r_t > 1+\epsilon$ 且 $\hat{A}>0$ 时，PPO 直接把该 token 的梯度清零（等价于丢弃样本）}。而在长推理链中，恰恰是 \code{"Wait"}、\code{"However"}、\code{"Therefore"} 这类罕见高熵分叉词最容易瞬间涨过 $1+\epsilon$！CISPO 的改进非常精妙：它对 IS 权重套用\textbf{停止梯度（Stop-Gradient）后的截断}，再乘回 $\log \pi_\theta$：
+\textbf{CISPO（Clipped Importance Sampling Policy Optimization，MiniMax-M1）}则指出了标准 PPO Clip 的另一面缺陷：\textbf{当 $r_t > 1+\epsilon$ 且 $\hat{A}>0$ 时，PPO 直接把该 token 的梯度清零（等价于丢弃样本）}。而在长推理链中，恰恰是 \code{"Wait"}、\code{"However"}、\code{"Therefore"} 这类罕见高熵分叉词最容易瞬间涨过 $1+\epsilon$！CISPO 的改进非常精妙：它对 IS 权重套用\textbf{停止梯度（Stop-Gradient，$\operatorname{sg}(\cdot)$，对应 PyTorch 里的 \code{.detach()}）后的截断}，把系数变成一颗没有导数的纯常数贴在外面，再乘回 $\log \pi_\theta$：
 \[
 \mathcal{L}_{\text{CISPO}}(\theta) = \E\left[ \operatorname{sg}\Big( \clip\big(r_t(\theta),\, 1-\epsilon_{\text{low}},\, 1+\epsilon_{\text{high}}\big) \Big) \cdot \hat{A}_t \cdot \log \pi_\theta(y_t \mid s_t) \right]
 \]
-如此一来，\textbf{所有 token 即使超出了 $[1-\epsilon_{\text{low}}, 1+\epsilon_{\text{high}}]$ 依然保留非零梯度 $\nabla_\theta \log \pi_\theta$}，只是其缩放系数被安全地锁在上下界之内不会爆炸（详见第~\ref{s2-02:sec-cispo}节）。
+如此一来，\textbf{所有 token 即使超出了 $[1-\epsilon_{\text{low}}, 1+\epsilon_{\text{high}}]$ 依然保留非零梯度 $\nabla_\theta \log \pi_\theta$}，只是外头那个放大倍数被安全封顶在 $1+\epsilon_{\text{high}}$ 不会爆炸（详见第~\ref{s2-02:sec-cispo}节）。
 
 \section{GRPO 中的 KL 散度：作用、计算与 DAPO/GSPO 为何去掉它}
 \label{s2-01:sec-kl}

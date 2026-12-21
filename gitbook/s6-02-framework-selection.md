@@ -11,13 +11,15 @@
 
 {% endhint %}
 
-在经历了前面十三章的数学推导、算法谱系、显存算术、分布式反向、确定性以及异步架构的洗礼后，全书来到最后一个也是最贴近真实项目拍板的终极问题（I16）：<strong>面对 VeRL、TRL、Unsloth、AReaL、slime 五大框架，你在真实工程里究竟会选哪一个？</strong>
+在经历了前面十四章的数学直觉、算法谱系、显存算术、分布式反向、确定性以及异步架构的洗礼后，全书来到最后一个也是最贴近真实项目拍板的终极问题（I16）：<strong>面对 VeRL、TRL、Unsloth、AReaL、slime 五大框架，在真实工程与资源约束下究竟该把宝押在哪一个？</strong>
 
-## 核心问题 I16：五大主流 RL 框架深度全景对比
+你可以先记住一张生动的“五虎将人物画像”：单兵省显存奇兵 <strong>Unsloth</strong>、教学改公式极简脚手架 <strong>TRL</strong>、中大集群全能六边形战士 <strong>VeRL</strong>、全异步拆栅栏流式建筑师 <strong>AReaL</strong>，以及深耕 SGLang+Megatron 千亿 MoE 与 Agent TITO 的重装引擎 <strong>slime</strong>。
 
-架构选型没有放之四海而皆准的“银弹”，任何脱离<strong>硬件卡数规模、模型结构（Dense vs 大规模 MoE）、任务长尾与交互形态（单轮 RLVR vs 多轮 Agentic）以及团队工程背景</strong>去空谈孰优孰劣都是外行之谈。表 14.1 从七个硬核工程维度给出了五大主流框架的横向剖面对照。
+## 五大天王横向解剖：VeRL / TRL / Unsloth / AReaL / slime 拼什么？
 
-**表 14.1　五大主流开源 LLM RL 框架核心能力与技术栈全景对比**
+架构选型没有放之四海而皆准的“银弹”，任何脱离<strong>硬件卡数规模、模型结构（Dense vs 大规模 MoE）、任务长尾与交互形态（单轮 RLVR vs 多轮 Agentic）以及团队工程背景</strong>去空谈孰优孰劣都是外行之谈。表 15.1 从七个硬核工程维度给出了五大主流框架的横向剖面对照。
+
+**表 15.1　五大主流开源 LLM RL 框架核心能力与技术栈全景对比**
 
 | 评估维度 | <strong>Unsloth</strong> | <strong>TRL</strong> | <strong>VeRL</strong> | <strong>AReaL</strong> | <strong>slime</strong> |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -63,11 +65,11 @@
 
 ## 工程决策框架与面试高分选型路径
 
-在技术面试或系统架构评审会上遇到 I16 时，切忌直接拍脑门说“我只选 XXX”。高段位回答应当遵循 <strong>“先定约束边界 $$\to$$ 分级决策落位（图 14.1） $$\to$$ 说清演进切换拐点”</strong> 的结构化思路：
+在技术面试或系统架构评审会上遇到 I16 时，切忌直接拍脑门说“我只选 XXX”。高段位回答应当遵循 <strong>“先定约束边界 $$\to$$ 分级决策落位（图 15.1） $$\to$$ 说清演进切换拐点”</strong> 的结构化思路：
 
 ![](assets/s6-02-framework-selection-1.svg)
 
-*图 14.1　面向真实业务约束与集群规模的五大 LLM RL 框架选型决策树*
+*图 15.1　面向真实业务约束与集群规模的五大 LLM RL 框架选型决策树*
 
 ### 从零到千卡的团队演进迁移拐点
 

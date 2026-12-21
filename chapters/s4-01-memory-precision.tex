@@ -8,9 +8,11 @@
 \end{itemize}
 \end{goal}
 
-算法篇从收敛性与梯度方差解释了为什么社区放弃了 Critic 与冗杂辅助模型、转向 GRPO 与无 KL 变体；而站在 Infra 视角，决定 RL 训练成本与可训模型规模的直接物理瓶颈则是\textbf{高带宽显存（HBM）容量}与\textbf{低精度算力利用率}。本章系统拆解显存与精度两块硬骨头。
+很多初学者第一次在单台 8$\times$80GB GPU（总计 640GB 显存）机器上启动 72B 大模型的 PPO 或 GRPO 脚本时，都会怀疑自己是不是数学算错了：“模型文件在硬盘上明明只占 144GB，为什么 640GB 显存刚开跑就当场 OOM 爆掉？”答案藏在大模型混精度训练的“16 倍显存黑洞”与 RL 独有的多角色共存账本里。
 
-\section{核心问题 I1：GRPO 显存里有几个模型？CPU Offload 能省多少？}
+站在 Infra 视角，决定 RL 训练成本与可训模型规模的两块硬骨头正是 \textbf{高带宽显存（HBM）容量} 与 \textbf{低精度（INT8 vs FP8）算力效率}。本章手把手教你用一页纸算清每一 GB 显存的去向。
+
+\section{显存精算：70B 大模型做 GRPO 到底塞进了几套参数？Offload 能省多少？}
 \label{s4-01:sec-grpo-vram}
 
 回答“GRPO 训练时显存里有几个模型”，必须先明确系统部署拓扑（\textbf{分离式 Disaggregated} vs \textbf{共卡分时复用 Colocated}）以及算法配置（\textbf{是否开启 KL 惩罚 $\beta > 0$}）。下面以参数量为 $\Psi$（例如 Dense 70B 对应 $\Psi = 70\times 10^9$，MoE 模型按总参数量计静态权重）为基准进行严格核算。
@@ -25,6 +27,14 @@
   \item \textbf{FP32 Adam 优化器状态（Momentum $m$ + Variance $v$）}：$4\Psi + 4\Psi = 8\Psi$ 字节。
 \end{itemize}
 四者相加恰好是经典的 \textbf{$16\Psi$ 字节}（若使用 FP32 梯度累加缓冲区则达到 $18\Psi$ 字节）。如果模型仅仅用于纯前向推理（如 Reference 模型或 Rollout 推理引擎），不需要梯度和优化器状态，仅占用 \textbf{$2\Psi$（BF16）或 $1\Psi$（FP8）}。
+
+\begin{intuition}[：为什么训 1 个 70B 模型要准备 16 份字节？（速算口诀：\code{1B * 1 byte} $\approx$ \code{1 GB}）]
+先把单位换成口算神技：\textbf{1B（十亿）参数每占 1 个字节，就是约 1 GB 显存}。那 72B 模型明明只要 $2\times 72 = 144\text{ GB}$（BF16），为啥训练要乘以 $16$？
+\begin{itemize}
+  \item \textbf{为什么非要留一份 4 字节 FP32 主权重（$4\Psi$），不能只用 BF16 权重直接加减吗？} 带一个数字进来看就秒懂：BF16 虽然数值范围大，但小数有效精度只有 7 个 bit，在 $1.000$ 附近相邻两个可表示数字之间隔着约 $\mathbf{0.008}$ 的“台阶”！而 RL 学习率极低（$10^{-6}$），某步算出来的权重更新量可能只有 $\Delta w = -0.000003$。如果直接在 BF16 上算 `1.0 - 0.000003`，结果会被直接四舍五入截断回 `1.0`——\textbf{参数原地冻死，训一万年都纹丝不动！} 必须拿 4 字节 FP32 主账本一分一厘地把微小进步攒起来，攒够了再刷回 BF16；
+  \item \textbf{Adam 凭啥吞掉 $8\Psi$？} 它不仅要给每一个参数记一本 4 字节的“历史平均冲锋方向账”（一阶矩 $m$），还要再记一本 4 字节的“历史剧烈抖动幅度账”（二阶矩 $v$），好让每颗参数拥有独立稳健的步长。加在一起 $2+2+4+4+4 = \mathbf{16\Psi}$ 字节，72B 单份训练瞬间变成恐怖的 $1152\text{ GB}$！
+\end{itemize}
+\end{intuition}
 
 \subsection{不考虑 CPU Offload 时，GRPO 显存里有几个模型？}
 
@@ -115,10 +125,18 @@ CPU Offload 并非免费的午餐，它的物理上限卡在 \textbf{PCIe 双向
 在 Agentic RL 的长程多轮对话场景中，单条样本长度动辄 $32\text{k}\sim 128\text{k}$ tokens，\textbf{Rollout KV Cache 与训练阶段 Activation 的显存占比常常反超模型权重本身}！一方面，当某个沙盒工具（如浏览器交互或大型容器构建）阻塞 15 秒时，如果把该请求对应的数 GB KV Cache 继续锁死在 HBM 中会直接饿死同机并发，此时 SGLang \textbf{HiCache / CPU KV Offloading} 将空闲轮次的 KV 暂存到 Host DRAM 能省下惊人的动态 HBM；另一方面，训练长序列时必须开启 \textbf{Chunked Cross-Entropy（分块计算 Logprobs）}、\textbf{Sequence Parallelism（Ulysses/CP）} 与 \textbf{Activation Offload}，否则仅 $(B\cdot T)\times V$ 的 logits 矩阵就能瞬间 OOM。
 \end{agentic}
 
-\section{核心问题 I3：INT8 与 FP8 优劣对比，训推分别用什么精度？}
+\section{位宽的艺术：为什么训推都在放弃 INT8 拥抱 FP8？}
 \label{s4-01:sec-int8-vs-fp8}
 
-在大规模 LLM RL 中，计算精度既关乎吞吐（Tensor Core 算力翻倍、KV 与通信减半），也直接决定我们在第 6 章讨论过的“训推数值一致性”边界。
+在大规模 LLM RL 中，计算精度既关乎吞吐（Tensor Core 算力翻倍、KV 与通信减半），也直接决定我们在第 7 章（第~\ref{s3-01:sec-moe-mismatch}节）讨论过的“训推数值一致性”边界。
+
+\begin{intuition}[：“等距木尺” INT8 vs “自带显微镜的科学记数法” FP8]
+同为 8 个二进制位（体积都只有 BF16 的一半），两者面对大模型数据时脾气天差地别：
+\begin{itemize}
+  \item \textbf{INT8 是“全长死等分木尺”}：把整把尺子均匀刻成 $[-127, +127]$ 共 $255$ 格。偏偏大模型某些激活通道喜欢出现个别人立鸡群的“离群巨兽”（平时数字都在 $0.3$ 以内精细摆动，突然冒出一个 $+100$）。为了把 $+100$ 量进木尺，刻度只能放大成每格 $0.79$——结果所有 $<0.4$ 的正常细节全部一刀砍成 $0$！
+  \item \textbf{FP8 是“靠近 0 点自带显微镜的科学记数法”}：抽出 4--5 个比特专管“小数点左右挪几位（指数 Exponent）”。数很小的时候自动切高倍放大镜贴在 $0$ 附近精细划分，数很大时自动缩远镜头保住全貌——恰好严丝合缝贴合神经网络“绝大多数权重挤在 $0$ 附近、少数大值散在两侧”的钟形分布！其中 \code{E4M3} 最大涵盖 $\pm 448$、细节精度高，专职前向推理；\code{E5M2} 把指数放宽到 5 bit（最大涵盖 $\pm 57344$），专门兜住反向传播时可能跨 8 个数量级剧烈起伏的梯度！
+\end{itemize}
+\end{intuition}
 
 \subsection{数值表达能力本质：INT8 vs FP8（E4M3 / E5M2）}
 
@@ -233,7 +251,7 @@ estimate_grpo_vram_gb(72, 8, 16384, cpu_offload_adam=True)
 \begin{enumerate}
   \item \textbf{【I1 原题】} 不考虑 CPU offload，GRPO 训练时显存里有几个模型？考虑了 CPU offload 能省多少显存，代价是什么？
   \item \textbf{【I3 原题】} INT8 与 FP8 有哪些核心优劣对比？在 LLM RL 中训练和推理各自应该用什么精度？
-  \item \textbf{【追问延伸】} 如果训练端为了保稳用 BF16，而 Rollout 推理端为了翻倍加速用 FP8（甚至 W4A16），除了第 6 章的算法层面补救外，工程上“参数权重更新导出链路”需要注意什么才能避免精度雪崩？
+  \item \textbf{【追问延伸】} 如果训练端为了保稳用 BF16，而 Rollout 推理端为了翻倍加速用 FP8（甚至 W4A16），除了第 7 章的算法层面补救外，工程上“参数权重更新导出链路”需要注意什么才能避免精度雪崩？
 \end{enumerate}
 
 \section*{参考答案、Agentic 对比与追问延伸}

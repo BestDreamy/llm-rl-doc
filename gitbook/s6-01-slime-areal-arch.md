@@ -13,15 +13,15 @@
 
 如果说早期的 RL 框架（如早版 TRL、朴素 DeepSpeed-Chat）还停留在把 HuggingFace `generate()` 与 PyTorch Trainer 用胶水脚本粘在一起的“手工作坊阶段”，那么 <strong>AReaL</strong> 与 <strong>slime</strong> 则代表了 2025–2026 年大模型 RL 架构演进的最高工程水准——它们不约而同把重点锚定在了最消耗算力的 <strong>Rollout 系统吞吐与训推一体化闭环</strong>上，却基于不同的核心判断走出了两套极具代表性的架构体系。
 
-## 核心问题 I13：AReaL 与 slime 对 RL Rollout Bottleneck 的理解有何不同？
+## 同病不同方：AReaL 与 slime 对 Rollout 瓶颈的相反诊断
 
-面对“70%$$\sim$$90% 训练时间耗在 Rollout 上”这一同一个现象，AReaL 与 slime 团队给出的<strong>根因归属（Bottleneck Diagnosis）与首要发力点截然不同</strong>（表 13.1 与图 13.1）：
+面对“70%$$\sim$$90% 训练时间耗在 Rollout 上”这一同一个现象，AReaL 与 slime 团队给出的<strong>根因归属（Bottleneck Diagnosis）与首要发力点截然不同</strong>（表 14.1 与图 14.1）：
 
 ![](assets/s6-01-slime-areal-arch-1.svg)
 
-*图 13.1　AReaL 与 slime 对 RL Rollout 瓶颈的诊断视角与架构演进对比*
+*图 14.1　AReaL 与 slime 对 RL Rollout 瓶颈的诊断视角与架构演进对比*
 
-**表 13.1　AReaL 与 slime 的核心系统哲学、瓶颈认知与技术栈对照**
+**表 14.1　AReaL 与 slime 的核心系统哲学、瓶颈认知与技术栈对照**
 
 | 剖析维度 | AReaL（Ant / InclusionAI） | slime（THUDM / 智谱及社区） |
 | :--- | :--- | :--- |
@@ -33,13 +33,13 @@
 
 简言之，<strong>AReaL 像一位宏观流式分布式系统架构师</strong>——用完全打破同步边界、结合算法创新（Decoupled PPO）强行消化多步异步误差的方式彻底抹平一切等待气泡；而 <strong>slime 则像一位深耕 SGLang 与 Megatron 底层指令集的硬核性能极客</strong>——围绕 SGLang RadixAttention、Tensor-Bucket CUDA IPC、`sgl-router` 和 APRIL 过采样把单卡极限、千亿 MoE 训推对齐以及 Agentic TITO 多轮管道擦亮到极致！
 
-## 核心问题 I15：slime 数据怎么流，Megatron 怎么结合，Loss 怎么算？
+## 全链路显微镜：slime 数据流、Megatron 深度耦合与 Loss 实现
 
-下面沿数据从无到有、再反哺权重的一整圈生命周期，完整拆解 <strong>`slime` 框架</strong>（图 13.2）的三大核心内核模块。
+下面沿数据从无到有、再反哺权重的一整圈生命周期，完整拆解 <strong>`slime` 框架</strong>（图 14.2）的三大核心内核模块。
 
 ![](assets/s6-01-slime-areal-arch-2.svg)
 
-*图 13.2　`slime` 框架端到端全闭环数据流与权重同步架构*
+*图 14.2　`slime` 框架端到端全闭环数据流与权重同步架构*
 
 ### 一、slime 内部的数据流（Data Flow）
 
@@ -67,7 +67,7 @@
 
       - Trainer 更新完优化器后，先把本地属于相同并行形态的小张量碎片<strong>按统一配置拼装并合并打包进若干个连续大内存块（Flattened Contiguous Buckets，例如每桶 512 MB）</strong>，再按需在局部做轻量化 Gather 转换布局（如恢复完整 Attention/FFN）；
 
-      - <strong>共卡模式（Colocated）</strong>：Trainer 将权重切片通过 <strong>CUDA IPC 句柄（`cudaIpcGetMemHandle`）零拷贝内存直接分享给同卡上的 SGLang 实例</strong>（无需经过 Host 内存也不走网络），使几十 GB 参数刷新在 <strong>数百毫秒到 1 秒内毫秒级完成</strong>；随后立刻销毁临时 Bucket、让训练侧 `offload` 或释放显存把 HBM 还给推理；
+      - <strong>共卡模式（Colocated）</strong>：Trainer 将权重切片通过 <strong>CUDA IPC 句柄（`cudaIpcGetMemHandle`）零拷贝内存直接分享给同卡上的 SGLang 实例</strong>——就像同屋合租的两个人直接把自家冰箱门钥匙号递给室友开吃，不用先寄快递回家再拆箱（无需经过 Host 内存也不走网络），使几十 GB 参数刷新在 <strong>数百毫秒到 1 秒内完成</strong>；随后立刻销毁临时 Bucket、让训练侧 `offload` 或释放显存把 HBM 还给推理；
 
       - <strong>分离模式（Disaggregated）</strong>：则使用预先建好的一条专用 <strong>NCCL 广播组（Flattened Bucket NCCL Broadcast / RDMA）</strong> 从 Megatron Rank 0/Source Bucket 直接高速刷向远程 SGLang GPU 池！
 
@@ -83,18 +83,20 @@
 \ell_t = -\min\!\Big( r_t \hat{A}_t,\; \operatorname{clip}(r_t, 1-\epsilon_{\text{low}}, 1+\epsilon_{\text{high}})\hat{A}_t \Big) + \beta \hat{D}_{\text{KL}}^{(k_3 / \text{unbiased})}(t)
 $$
 
+      公式左边是带负号的 PPO/GRPO 安全剪裁回报（PyTorch 最小化负回报等价于最大化正回报），右边加上系数为 $$\beta$$ 的 KL 安全绳正则（若选用无 KL 算法如 DAPO/GSPO 则 $$\beta=0$$）。
+
 2.  <strong>Chunked FP32 LogSoftmax 计算对数概率</strong>：绝不将完整的 $$(T_{\text{pack}} \times V)$$ FP32 Logits 一次性摊开在显存上，而是分段投影（支持多维度 TP 词表切分下分布式 `VocabParallelCrossEntropy` 并行计算 $$\log \pi_\theta(y_t \mid s_t)$$），在节省数十 GB 显存的同时保持最高 FP32 损失计算精度；
 
 3.  <strong>训推不一致联合修正与多种算法一键切换</strong>：结合 `Sample` 中随车传来的推理真值概率 <strong>`rollout_logprobs`（$$\pi_{\text{infer}}$$）</strong> 与当前/旧训练引擎算出的 $$\pi_{\text{train}}$$，直接在损失算子内部无缝挂载 <strong>TIS（Truncated IS）/ MIS / IcePop / KPop 掩码</strong>，并支持一行配置切换 <strong>GRPO / DAPO / GSPO（序列几何平均）/ CISPO / Reinforce++</strong> 等各流派目标；
 
-4.  <strong>CP（Context Parallel）与 DP 跨卡无偏归一化</strong>：由于单个 Sequence Pack 可能被 CP 横切、又跨了多个 DP Micro-Batch，最后归约时先在单条序列内部或全局 Batch 内按 `sum(loss * loss_mask)` 累加，再除以经过跨 DP/CP 全局同步统计出的精确有效 Token 总数（`global_valid_tokens`）或序列数（GRPO Sequence Mean vs DAPO Token Mean 可配），<strong>彻底规避前章 I7/A9 警示的长度不均偏差与多 Reduce 坑</strong>。
+4.  <strong>CP（Context Parallel）与 DP 跨卡无偏归一化</strong>：由于单个 Sequence Pack 可能被 CP 横切、又跨了多个 DP Micro-Batch，最后归约时先在单条序列内部或全局 Batch 内按 `sum(loss * loss_mask)` 累加，再除以经过跨 DP/CP 全局同步统计出的精确有效 Token 总数（`global_valid_tokens`）或序列数（GRPO Sequence Mean vs DAPO Token Mean 可配），<strong>彻底规避第 11 章（第 11.2节）警示的长度不均偏差与多 Reduce 坑</strong>。
 
 {% hint style="info" %}
 **Agentic RL 场景差异**
 
 `slime` 的架构设计天然针对 <strong>Multi-Turn Agentic RL</strong> 踩平了两大最深坑：
 
-1.  <strong>TITO（Token-In Token-Out）彻底根治对话模板漂移</strong>：传统用字符串反复 `decode()` 再 `apply_chat_template()` 拼接的多轮 Agent，极易因为 BPE 合并空格或特殊终止符在重编码时变成不同 Token ID，使训推两端的 Token 序列压根对不上！`slime` 允许 `custom_generate_fn` 全程维护真实采样的整数 Token ID 流直通 SGLang 与 Megatron；
+1.  <strong>TITO（Token-In Token-Out）彻底根治对话模板漂移</strong>：看一个真实踩坑案例——假设第 1 轮模型生成的最后两个 Token 是 `"foo"`（Token 312）和换行符 `"\n"`（Token 198）；传统做法先把全对话还原成大字符串、拼上工具返回值再整段调用 `encode()`，结果 BPE 分词器看到 `"\n"` 紧挨着工具段开头一个空格，顺手就把它俩合并成了一个全新 Token 8842（`"\n "`）！仅仅多合出了这 1 个 Token ID，SGLang 前面攒下的上万词 Radix KV 树瞬间废掉，训练端收到的 `rollout_logprobs` 长度还比新序列短了一拍，对不上号的错位梯度直接把训练炸毁！`slime` 允许 `custom_generate_fn` 全程把整数 Token ID 数组当“传家宝”直通 SGLang 与 Megatron；
 
 2.  <strong>`sgl-router` 前缀粘性路由 + RadixAttention</strong> 让几十轮沙盒反馈回流推理节点时天然命中既有 KV 前缀缓存，使原本重算开销呈 $$O(T^2)$$ 暴增的 Agent 推理加速数倍以上。
 

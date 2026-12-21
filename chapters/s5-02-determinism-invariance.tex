@@ -10,7 +10,7 @@
 
 你在调试 RL 框架或测试代码大模型时，一定遇见过这个令人抓狂的诡异现象：\textbf{明明把随机种子锁死了，采样温度也设为了绝对贪心解码 \code{temperature=0}，为什么相同的一条 Prompt 单独发过去输出的是 A，拼在另外 15 个高并发请求里一起发过去却输出了 B？更致命的是，在 RL 训练中这直接导致推理侧算出的 $\pi_{\text{infer}}$ 与训练侧重算出的 $\pi_{\text{train}}$ 对不上号！} 本章从 Thinking Machines Lab 的著名工程剖析出发，一举揭开 GPU 确定性与批不变性的底层真相。
 
-\section{核心问题 I12：确定性开关、Batch Invariance 与 \code{atomicAdd} 真相}
+\section{抓出隐形幽灵：为什么 \code{temp=0} 换个并发量就吐出不同的词？}
 \label{s5-02:sec-batch-invariance}
 
 \subsection{第一部分：工程上怎么完整开启确定性模式？}
@@ -39,6 +39,15 @@
 \[
 \textbf{真实非确定性根源} = \underbrace{\text{浮点数非结合律 } (a+b)+c \neq a+(b+c)}_{\text{硬件精度铁律}} \;\times\; \underbrace{\text{随 } B \text{ 动态变阵的 GPU 并行归约树}}_{\text{推理引擎调度特性}}
 \]
+
+\begin{intuition}[：只用三步小学加法，看穿为什么换个并发批大小就改变了输出]
+假设一台微型计算机只保留 \textbf{4 位有效数字}（每次加完立刻四舍五入），现在要连加三个数 $1000 + 0.4 + 0.4$：
+\begin{itemize}
+  \item \textbf{加法树 A（不拆块顺序累加）}：先算 $(1000 + 0.4) = 1000.4$，四舍五入保留 4 位有效数字直接被砍成了 $\mathbf{1000}$；下一步再加 $0.4$ 照样被砍成 $\mathbf{1000}$——后面所有零头全部人间蒸发！
+  \item \textbf{加法树 B（并发变少，Split-KV 拆块先把小数凑一块）}：先算 $(0.4 + 0.4) = 0.8$，两个零头成功抱团；再加回去 $1000 + 0.8 = 1000.8$，四舍五入进位变成了 $\mathbf{1001}$！
+\end{itemize}
+你看，\textbf{数字一个都没改，仅仅改变了加括号的顺序，答案就从 $1000$ 跳成了 $1001$！} 放到 80 层大模型自回归生成里，前头某一步 logits 冒出区区 $10^{-4}$ 进位差，就足够让 \code{argmax} 或 MoE 路由器把下一个词换成截然不同的候选项，后面整篇思考链随之彻底走向两个平行世界！
+\end{intuition}
 
 当并发批大小 $B$ 随着 Continuous Batching 每步吞吐变化（例如推理期 $B=13$，而训练重算序列打包时 $B_{\text{train}}=1$ 或 $64$），GPU 上三个主力算子都会暗自改变底层的加法累加顺序（图~\ref{s5-02:fig-batch-inv}）：
 
@@ -81,7 +90,7 @@
   \textbf{标准推理前向（Matmul、RMSNorm、FlashAttention）几乎完全不使用 \code{atomicAdd}！} 现代高性能推理核都是高度确定性的分段归约树或共享内存 Reduction。你只在极少数场景会碰见原子加：（a）某些非标或尚未优化的 \textbf{反向传播（Backward）离散散射核}（如 PyTorch 未开启确定性模式时的 \code{index\_add\_}、\code{scatter\_add\_}、Embedding 反向梯度累加，以及早期粗放 MoE Token Scatter Combine 反向）；（b）早期部分未经重构的 PagedAttention/Split-KV 归约原型；
   \item \textbf{2. 能靠使用 \code{atomicAdd} 来解决 Batch Variance / 非确定性问题吗？}
   \textbf{绝对不能！不仅解决不了，还会把情况搞得灾难性更糟！} \\
-  原因十分硬核：\textbf{GPU 硬件层面的 \code{atomicAdd} 并不保证多个并行 Warp/Thread Block 到达全局内存控制器的先后排队顺序！} 先到先加、后到后加，而线程块调度又受硬件实时电压温度、显存控制器争用、DRAM 刷新等纯随机物理扰动影响。换言之：
+  原因十分硬核：\textbf{GPU 硬件层面的 \code{atomicAdd} 并不保证多个并行 Warp/Thread Block 到达全局内存控制器的先后排队顺序！} 如果把正常的批不变归约树比作“严格按学号点名相加”，那么 \code{atomicAdd} 就是“\textbf{门口不发排号牌的旋转门}”——谁先挤进门谁先往上加；只要显卡温度差了一度、隔壁请求占了半毫秒显存总线，进门顺序全乱套！换言之：
   \begin{itemize}
     \item 不用 \code{atomicAdd} 的普通前向至少能做到 \textbf{“同批同序下 100\% 可复现”}（只是随 Batch 变阵而变）；
     \item 一旦引入 \code{atomicAdd} 来做浮点加法累加，直接把确定性退化成了 \textbf{“哪怕固定同样的 Input、同样的 Batch=1 连续跑两次也会出现不同浮点尾数”的纯随机噪声！}

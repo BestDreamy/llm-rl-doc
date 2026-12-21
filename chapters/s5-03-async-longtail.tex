@@ -101,7 +101,7 @@
   % School A: AReaL & APRIL (Discard + Re-prefill)
   \node[font=\small\bfseries, blue!80!black] at (2.8, 2.35) {流派一：AReaL / slime (APRIL) — 丢弃旧 KV 并重算 Re-prefill};
   \node[box=blue!8] (a1) at (0, 1.35) {旧策略 $\theta_{\text{old}}$ 生成前缀\\记录 $y_{1:t}$ 及 $\log\pi_{\text{behav}}$};
-  \node[box=red!10] (a2) at (3.3, 1.35) {权重升级 $\theta_{\text{new}}$ 触发中断\\textbf{清空并丢弃旧 KV Cache！}};
+  \node[box=red!10] (a2) at (3.3, 1.35) {权重升级 $\theta_{\text{new}}$ 触发中断\\\textbf{清空并丢弃旧 KV Cache！}};
   \node[box=green!10] (a3) at (6.7, 1.35) {用 $\theta_{\text{new}}$ 对 $[x,y_{1:t}]$\\快速 \textbf{Re-prefill} 后继续解码};
   \draw[->, thick] (a1.east) -- (a2.west);
   \draw[->, thick] (a2.east) -- (a3.west);
@@ -109,7 +109,7 @@
   % School B: PipelineRL (Keep stale KV)
   \node[font=\small\bfseries, orange!80!black] at (2.8, -0.15) {流派二：PipelineRL — 保留复用旧策略 KV Cache（In-Flight 更新）};
   \node[box=orange!10] (b1) at (0, -1.15) {旧策略 $\theta_{\text{old}}$ 生成前缀\\KV 保留在显存槽位};
-  \node[box=yellow!15] (b2) at (3.3, -1.15) {在途热更新 $\theta_{\text{new}}$\\textbf{不清空！直接复用旧 KV！}};
+  \node[box=yellow!15] (b2) at (3.3, -1.15) {在途热更新 $\theta_{\text{new}}$\\\textbf{不清空！直接复用旧 KV！}};
   \node[box=orange!12] (b3) at (6.7, -1.15) {新 token 接在旧 KV 后继续解\\省下 Prefill，微幅引入隐状态陈旧};
   \draw[->, thick] (b1.east) -- (b2.west);
   \draw[->, thick] (b2.east) -- (b3.west);

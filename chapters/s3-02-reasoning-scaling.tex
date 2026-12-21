@@ -79,7 +79,7 @@ Yue 等人（2025，\emph{Does RL Really Incentivize Reasoning Capacity in LLMs 
   \item \textbf{机制归因}：在传统数百步短周期 RLVR 中，策略梯度主要起\textbf{概率质量浓缩（Sharpening）}作用——它把原本就存在但分散在 Base 模型长尾中的“有效推理子路径”从 $1\%$ 提纯到 $80\%$，同时顺便压低了策略熵，导致许多非主流解法概率几乎降为零，反而使得大 $k$ 覆盖面略微收窄。而\textbf{知识蒸馏（从更强教师 Distill）则能真正把大 $k$ 上限整条向上抬升}。
 \end{itemize}
 
-\subsection{观点 B：突破上限假说（Compositional Discovery & Prolonged RL View）}
+\subsection{观点 B：突破上限假说（Compositional Discovery \& Prolonged RL View）}
 
 以 \textbf{NVIDIA ProRL}（Prolonged RL）以及一系列关于组合泛化（Compositional Generalization）与环境发现的工作为代表，研究者指出了 Yue 等人实验结论成立的隐含前提——\textbf{训练步数太短、任务同质化、且受限于固定 Reference 惩罚过早停滞}。当打破这些限制时，RL 确实能够在严格意义上\textbf{拓展能力边界}（令原本 Base 在可观测大 $k$ 下零命中 \code{0\%} 的难题变为 \code{>0\%}）：
 

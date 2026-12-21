@@ -31,11 +31,11 @@
 
   \node[box=purple!8, text width=11.4cm, align=left] (detail) at (4.8, -0.1) {
     \textbf{各并行维度在反向传播（Backward）阶段的精确通信职责}：\\
-    • \textbf{TP（张量并行）+ SP}：\code{AllGather} 恢复激活 + 反向内线性层激活梯度触发 \code{ReduceScatter} / \code{AllReduce}；\\
-    • \textbf{CP（长上下文并行）}：Ring 环反向异步接力传回序列切片对应的梯度 $\nabla K, \nabla V$（Ulysses 为双 \code{All-to-All}）；\\
-    • \textbf{EP（MoE 专家并行）}：前向的 \code{Dispatch $\to$ 算专家 $\to$ Combine} 在反向严格对称翻转为 \code{反向 Combine (Dispatch 梯度) $\to$ 专家反向 $\to$ 反向 Dispatch}；\\
-    • \textbf{PP（流水并行）}：沿 1F1B 调度将后级 Stage 的激活梯度 $\nabla h_{\text{stage}}$ 通过 P2P 发回前级；\\
-    • \textbf{DP / FSDP / ZeRO}：对本地累计后的参数梯度执行 \code{ReduceScatter} 或全局 \code{AllReduce}（注意仅在最后 Micro-Step 做一次！）。
+    $\bullet$ \textbf{TP（张量并行）+ SP}：\code{AllGather} 恢复激活 + 反向内线性层激活梯度触发 \code{ReduceScatter} / \code{AllReduce}；\\
+    $\bullet$ \textbf{CP（长上下文并行）}：Ring 环反向异步接力传回序列切片对应的梯度 $\nabla K, \nabla V$（Ulysses 为双 \code{All-to-All}）；\\
+    $\bullet$ \textbf{EP（MoE 专家并行）}：前向的 \code{Dispatch $\to$ 算专家 $\to$ Combine} 在反向严格对称翻转为 \code{反向 Combine (Dispatch 梯度) $\to$ 专家反向 $\to$ 反向 Dispatch}；\\
+    $\bullet$ \textbf{PP（流水并行）}：沿 1F1B 调度将后级 Stage 的激活梯度 $\nabla h_{\text{stage}}$ 通过 P2P 发回前级；\\
+    $\bullet$ \textbf{DP / FSDP / ZeRO}：对本地累计后的参数梯度执行 \code{ReduceScatter} 或全局 \code{AllReduce}（注意仅在最后 Micro-Step 做一次！）。
   };
 \end{tikzpicture}
 \caption{多机多卡 RL 策略更新中的 Sequence Packing 与 5D 并行反向传播全链路}

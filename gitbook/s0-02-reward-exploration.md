@@ -39,9 +39,9 @@ $$
 
 在数学竞赛（AIME/MATH）、代码生成（LiveCodeBench/CF）、形式化证明（Lean4）等任务中，<strong>基于规则与沙箱的确定性验证器（Verifiable Rewards）</strong>替代了神经网络 RM（DeepSeek-R1-Zero 证明了其威力）：
 
-  - <strong>复合奖励设计</strong>：常用 $$R = R_{\text{acc}} + \alpha R_{\text{format}}$$，其中核心正确性 $$R_{\text{acc}} \in \{0, 1\}$$（如 SymPy 等价性比对或通过全部隐藏单元测试），格式奖励 $$R_{\text{format}}$$（如检查 `<think>...</think>` 与 `\\boxed{...}` 是否合规）通常设定极小权重（如 $$\alpha \le 0.1$$），或者采用<strong>门控乘性设计</strong> $$R = R_{\text{acc}} \cdot \mathbb{I}[\text{format valid}]$$。
+  - <strong>复合奖励设计</strong>：常用 $$R = R_{\text{acc}} + \alpha R_{\text{format}}$$，其中核心正确性 $$R_{\text{acc}} \in \{0, 1\}$$（如 SymPy 等价性比对或通过全部隐藏单元测试），格式奖励 $$R_{\text{format}}$$（如检查 `<think>...</think>` 与 `\boxed{...}` 是否合规）通常设定极小权重（如 $$\alpha \le 0.1$$），或者采用<strong>门控乘性设计</strong> $$R = R_{\text{acc}} \cdot \mathbb{I}[\text{format valid}]$$。
 
-  - <strong>严格反作弊</strong>：严禁模型在代码任务中输出“读取测试文件”“修改 `assert`”“硬编码样例返回值”或“输出 `sys.exit(0)`”；数学验证器需剥离纯符号恒等变形漏洞（如直接把原题表达式抄进 `\\boxed{}` 让 SymPy 化简相等！）。
+  - <strong>严格反作弊</strong>：严禁模型在代码任务中输出“读取测试文件”“修改 `assert`”“硬编码样例返回值”或“输出 `sys.exit(0)`”；数学验证器需剥离纯符号恒等变形漏洞（如直接把原题表达式抄进 `\boxed{}` 让 SymPy 化简相等！）。
 
 {% hint style="danger" %}
 **常见误区**
@@ -142,7 +142,7 @@ $$
 | 参数状态 | 在线更新 $$\theta$$（把偶然搜到的好路径固化到权重） | 参数 $$\theta$$ 冻结（只改变上下文分配与搜索拓扑） |
 | 核心度量 | 训练熵 $$H(\pi_\theta)$$、验证集 $$\text{pass@1}$$ 与大 $$k$$ 覆盖率保留 | $$\text{maj@}k$$、$$\text{pass@}k$$、单位 FLOPs 准确率提升斜率 |
 | 常见冲突 | 过度追求 $$\text{pass@1}$$ 会引发<strong>熵坍缩</strong>，使生成路径千篇一律 | 若模型在训练期已熵坍缩，测试期采样 $$N=64$$ 次全撞在同一错解上，BoN 彻底失效 |
-| 最优协同 | 训练期采用 MaxRL / SimKO / Clip-Higher 保留高熵分叉节点多样性，测试期用串行自纠错 + 少样本并行投票获得最高能效比 |  |
+| 最优协同 | 用 MaxRL / SimKO / Clip-Higher 保留高熵分叉节点多样性，防止过早熵坍缩 | 用串行反思自纠错 + 少样本并行投票放大高潜路径收益，取得最高能效比 |
 
 {% hint style="info" %}
 **Agentic RL 场景差异**

@@ -104,7 +104,7 @@ Agentic 多轮 TITO 支持 & 较弱 & 基础 Tool Calling 模板 & 多轮插件�
 在实际研发组织中，很多高效团队并不会一开始就一步到位架设最重型的架构，而是沿循三段式理性演进路线：
 \begin{itemize}
   \item \textbf{第一阶段（Cold Verification，$0\to 1$ 验证 Reward 与数据有效性，1$\sim$8 卡）}：用 \textbf{TRL 或 Unsloth}（配 \code{7B/8B} 模型），一天内搭起闭环。此阶段核心矛盾是\textbf{“验证 Verifier 没写错、没发生 Reward Hacking、Reward 确实在往上爬”}，绝不要把两周工程时间耗在调跨机 Megatron 上！
-  \item \textbf{第二阶段（Algorithm & Scale Validation，8$\sim$64 卡全参训练 Dense 32B/72B）}：平滑切入 \textbf{VeRL}，享受共卡 HybridEngine 的高显存利用与现成的 DAPO/GSPO/OPD 算法全家桶，确保在 8--64 卡上稳健出成果并形成可控 Baseline；
+  \item \textbf{第二阶段（Algorithm \& Scale Validation，8$\sim$64 卡全参训练 Dense 32B/72B）}：平滑切入 \textbf{VeRL}，享受共卡 HybridEngine 的高显存利用与现成的 DAPO/GSPO/OPD 算法全家桶，确保在 8--64 卡上稳健出成果并形成可控 Baseline；
   \item \textbf{第三阶段（Industrial Production Scaling，64$\sim$1024+ 卡、百亿/千亿稀疏 MoE、超长 64k CoT 或高并发代码沙盒 Agent）}：
   一旦观测到 \textbf{Rollout 长尾待机气泡 $>40\%$}、\textbf{Megatron 5D 重参数同步耗时过长} 或 \textbf{多轮 Agent BPE 重编码与前缀重算耗爆成本}，就到达了明确的技术迁移拐点：
   \begin{itemize}
@@ -166,6 +166,6 @@ algorithm: decoupled_ppo (proximal_anchor + behavior_is)
 \addcontentsline{toc}{section}{延伸阅读}
 \begin{itemize}
   \item Sheng, G., et al. \emph{HybridFlow: A Flexible and Efficient RLHF Framework (VeRL)}. EuroSys, 2025.
-  \item HuggingFace TRL Team & Unsloth AI Documentation (GRPO Trainers & Memory Optimization). 2025.
-  \item THUDM / Ant InclusionAI Documentation: \emph{slime} & \emph{AReaL} Open-Source Repositories. 2025--2026.
+  \item HuggingFace TRL Team \& Unsloth AI Documentation (GRPO Trainers \& Memory Optimization). 2025.
+  \item THUDM / Ant InclusionAI Documentation: \emph{slime} \& \emph{AReaL} Open-Source Repositories. 2025--2026.
 \end{itemize}

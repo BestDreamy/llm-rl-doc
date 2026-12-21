@@ -26,7 +26,12 @@ jobs:
         with:
           ref: ${{ inputs.tag || github.ref }}
       - run: apt-get update && apt-get install -y --no-install-recommends make fonts-noto-cjk fonts-noto-cjk-extra
-      - run: make JOBS=$(nproc)
+      - run: |
+          make JOBS=$(nproc) || {
+            echo "=== TeX Error Summary ==="
+            grep -n -C 3 '^!' *.log tikz-cache/*.log 2>/dev/null | head -n 120 || true
+            exit 1
+          }
       - run: cp 讲义.pdf llm-rl-notes.pdf
       - uses: actions/upload-artifact@v4
         with:

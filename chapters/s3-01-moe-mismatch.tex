@@ -197,29 +197,29 @@ def compute_moe_corrected_pg_loss(
   >=Stealth]
   \node[stage=blue!8] (r1) at (0,0) {
     \textbf{DeepSeek-R1 (2025.01)}\\[3pt]
-    • 基座：V3 671B MoE\\
-    • R1-Zero 纯 RLVR 涌现反思\\
-    • 标准 GRPO + $k_3$ KL + 规则奖励\\
-    • 多阶段：冷启动 SFT $\to$ 推理 RL $\to$ RS 蒸馏 $\to$ 全场景 RL\\
-    • 痛点：长周期 MoE 训练易崩，语言混杂
+    $\bullet$ 基座：V3 671B MoE\\
+    $\bullet$ R1-Zero 纯 RLVR 涌现反思\\
+    $\bullet$ 标准 GRPO + $k_3$ KL + 规则奖励\\
+    $\bullet$ 多阶段：冷启动 SFT $\to$ 推理 RL $\to$ RS 蒸馏 $\to$ 全场景 RL\\
+    $\bullet$ 痛点：长周期 MoE 训练易崩，语言混杂
   };
   \node[stage=orange!10] (v32) at (4.7,0) {
     \textbf{DeepSeek-V3.2 (2025.12)}\\[3pt]
-    • 架构：DSA 稀疏注意力\\
-    • RL 算力 $> 10\%$ 预训练算力\\
-    • \textbf{四大稳定化改造}：\\
+    $\bullet$ 架构：DSA 稀疏注意力\\
+    $\bullet$ RL 算力 $> 10\%$ 预训练算力\\
+    $\bullet$ \textbf{四大稳定化改造}：\\
       1) Unbiased KL Estimate\\
       2) Off-Policy Sequence Masking\\
       3) Keep Routing (R3)\\
       4) Keep Sampling Mask\\
-    • 专家领域 RL + 合成 Agent 环境
+    $\bullet$ 专家领域 RL + 合成 Agent 环境
   };
   \node[stage=green!10] (v4) at (9.4,0) {
     \textbf{DeepSeek-V4 (2026)}\\[3pt]
-    • 架构：Flash 284B/13B 与 Pro 1.6T/49B，1M Context\\
-    • \textbf{Rubric-Guided Self-Judging RL}\\（替代黑盒标量 RM）\\
-    • 统一对话/推理：\textbf{Reasoning Effort}\\（\code{low / high / max}）\\
-    • \textbf{Multi-Teacher OPD} 在线融合多领域专家策略
+    $\bullet$ 架构：Flash 284B/13B 与 Pro 1.6T/49B，1M Context\\
+    $\bullet$ \textbf{Rubric-Guided Self-Judging RL}\\（替代黑盒标量 RM）\\
+    $\bullet$ 统一对话/推理：\textbf{Reasoning Effort}\\（\code{low / high / max}）\\
+    $\bullet$ \textbf{Multi-Teacher OPD} 在线融合多领域专家策略
   };
   \draw[->, very thick] (r1.east) -- (v32.west);
   \draw[->, very thick] (v32.east) -- (v4.west);

@@ -459,7 +459,16 @@ print("训练后各选项概率:", F.softmax(logits, dim=-1).detach().round(deci
   \item \textbf{第 5--6 章（PPO / GRPO 与八大新算法）}：把 Critic 砍掉之后，GRPO 的 \code{/std} 为什么会误伤简单题笔误？为什么后面涌现出 Dr.GRPO、DAPO、GSPO、CISPO、SAPO、DPPO、MaxRL、SimKO 这么多变体？
   \item \textbf{第 7--8 章（MoE 训推不一致与边界 Scaling）}：为什么一模一样的算法放到 DeepSeek 这种 671B 稀疏 MoE 上会突然炸成乱码？RL 到底只是在“压缩现有会的题”，还是真能向外突破能力边界？
   \item \textbf{第 9--15 章（分布式与异步 Infra 全景）}：8 张 80GB 显卡为啥塞不下 72B GRPO 训练？为什么锁死 \code{temperature=0} 换个并发批大小依然会结果漂移？千卡集群里最慢 5\% 长尾怎么靠 AReaL 和 \code{slime} 的异步流水线消灭？
+  \item \textbf{第 16 章（循序渐进双线大项目与全栈合体）}：学完可独立交付 \textbf{项目一（算法主线 \code{algo\_rlvr\_reasoner}）} 与 \textbf{项目二（Infra 主线 \code{infra\_async\_engine}）}，并用总入口 \code{run\_fullstack\_demo.py} 将两者合体为端到端闭环！
 \end{itemize}
+
+\begin{tryit}[：全书循序渐进 Capstone 积木组装（第 1 章 $\to$ 项目一 \code{step1}）]
+本讲义配套\textbf{零第三方依赖的循序渐进工程项目}（位于仓库 \code{projects/} 目录），你可以选择拆成\textbf{算法大项目}（第 1--8 章）+ \textbf{Infra 大项目}（第 9--15 章）分别交付，也可以在第 16 章直接合体联动。\\
+本章解锁 \textbf{项目一第 1 块积木} \code{projects/algo\_rlvr\_reasoner/step1\_policy\_model.py}：用纯 Python 实现真实可微的 4 步自回归推理策略网络 \code{MicroAutoregressiveLM}、Prompt 屏蔽掩码 \code{ignore\_index=-100} 的冷启动 SFT，以及记录 \code{old\_logprobs} 的 \code{rollout()} 黑匣子。立即运行第一块积木（实测 SFT 在简单题上手即通，但在 Hard 组合题上因曝光偏差 \code{Pass@1} 仅为 \code{16.7\%}）：
+\begin{lstlisting}[language=bash]
+python projects/algo_rlvr_reasoner/step1_policy_model.py
+\end{lstlisting}
+\end{tryit}
 
 \begin{summary}
 \begin{enumerate}

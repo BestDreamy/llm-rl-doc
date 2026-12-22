@@ -298,6 +298,10 @@ for name, bound in [("Unbounded Async FIFO", None), ("Bounded Backpressure (cap=
 \end{itemize}
 \end{experiment}
 
+\begin{tryit}[：全书循序渐进 Capstone 积木组装（第 13 章 $\to$ 项目二 \code{stage4}）]
+本章在 \code{projects/infra\_async\_engine/stage4\_async\_tito\_scheduler.py} 构建 \textbf{\code{simulate\_rollout\_engines()}} 离散事件队列引擎：实测无界 FIFO 队列在生产速率超标时如何在 200 步内演变成 \code{mean\_tau=28.35} 步的陈旧度雪崩，而 \textbf{有界背压队列 + APRIL 过采样主动中止} 如何将平均陈旧度摁死在 \code{mean\_tau=2.95} 步并稳定夺回 \code{2.20x} 有效训练吞吐加速！
+\end{tryit}
+
 \begin{summary}
 \begin{itemize}
   \item I4：RL Rollout 长尾由思维链幂律长度、GRPO Max-of-$G$ 放大和 Agent 沙盒 I/O 共同制造；核心对策为过采样主动中止（APRIL）、可中断部分生成、异步双池流式化、长度塑形与投机解码。

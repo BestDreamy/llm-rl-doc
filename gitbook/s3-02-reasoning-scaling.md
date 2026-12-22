@@ -228,6 +228,17 @@ class ProRLReferenceManager:
 
 {% endhint %}
 
+{% hint style="success" %}
+**动手试试：项目一【算法主线 Capstone】正式合龙与全链路总验收（第 8 章）**
+
+将本章的周期滑动锚点 `kl_reset_every=10` 接回 `step3_pg_ppo_grpo.py` 后，由第 1–8 章一路搭建的<strong>独立作品集项目一（`algo_rlvr_reasoner`）正式全部落成！</strong> 从随机基座（`Overall@1=1.7%`）到冷启动 SFT（`46.9%`，`Hard@1=16.7%`）再到 `CISPO+ProRL`（`Overall@1=100.0%`，`Hard@1=100.0%`），一键运行整套算法演进总报告：
+
+```bash
+python projects/algo_rlvr_reasoner/run_capstone_algo.py
+```
+
+{% endhint %}
+
 {% hint style="info" %}
 **本章小结**
 
@@ -251,15 +262,15 @@ class ProRLReferenceManager:
 
 ## 参考答案、Agentic 对比与追问延伸
 
-1.  <strong>A18 解答</strong>：推理能力非单一阶段“无中生有”，而是四阶段协作的结果：Pretraining 埋下世界知识、代码结构与多步组合原语；Mid-training 退火通过密集数学/逻辑数据构筑长程推理惯性；Cold-Start SFT 统一 `<think>` 思考格式与指令对齐，避免冷启动死亡谷；RL 则通过千万次可验证试错激发反思、回溯、验算与算力重分配等高阶搜索元策略。\\
+1.  <strong>A18 解答</strong>：推理能力非单一阶段“无中生有”，而是四阶段协作的结果：Pretraining 埋下世界知识、代码结构与多步组合原语；Mid-training 退火通过密集数学/逻辑数据构筑长程推理惯性；Cold-Start SFT 统一 `<think>` 思考格式与指令对齐，避免冷启动死亡谷；RL 则通过千万次可验证试错激发反思、回溯、验算与算力重分配等高阶搜索元策略。
 
       <strong>Agentic 差异</strong>：Agentic 多轮交互中的“碰壁诊断—环境试错—错误恢复”能力几乎完全无法通过静态 Pretraining/SFT 直接学会，必须依赖与真实工具沙盒耦合的 RL 交互阶段才能涌现。
 
-2.  <strong>A15 解答</strong>：两组实验看似矛盾实则<strong>边界条件不同</strong>：当训练预算较短（$$<500$$ 步）、单一领域（仅竞赛数学）、持续强绑定初始 KL 锚点且使用常规双向剪裁时，RL 的主要贡献是概率集中（提高 $$\text{pass@}1$$ 但挤压多样性熵，导致大 $$k$$ 略逊 Base）；而一旦借助组合技能拆分提升单步原子概率、通过 ProRL 解除历史 KL 束缚或引入外部真实环境信号，RL 就能跨越采样概率鸿沟，使原本 $$\text{pass@}256 \approx 0\%$$ 的组合新题变得高概率可解，实现了能力边界外扩。\\
+2.  <strong>A15 解答</strong>：两组实验看似矛盾实则<strong>边界条件不同</strong>：当训练预算较短（$$<500$$ 步）、单一领域（仅竞赛数学）、持续强绑定初始 KL 锚点且使用常规双向剪裁时，RL 的主要贡献是概率集中（提高 $$\text{pass@}1$$ 但挤压多样性熵，导致大 $$k$$ 略逊 Base）；而一旦借助组合技能拆分提升单步原子概率、通过 ProRL 解除历史 KL 束缚或引入外部真实环境信号，RL 就能跨越采样概率鸿沟，使原本 $$\text{pass@}256 \approx 0\%$$ 的组合新题变得高概率可解，实现了能力边界外扩。
 
       <strong>Agentic 差异</strong>：Agentic 环境反馈带来了预训练语料之外的新状态转移动力学（例如特定 API 组合报错规律），其能力边界扩展表现得比纯封闭题库推理更直接显著。
 
-3.  <strong>A16 解答</strong>：Scale RL 边界的核心策略围绕 ProRL 谱系展开：（1）<strong>周期性 Reference Policy Reset 与优化器状态清零</strong>，消除随训练增长的 KL 死拉力；（2）<strong>Clip-Higher 与熵管理</strong>保护罕见探索分支；（3）<strong>Dynamic Sampling + 动态难度课程</strong>把算力持续聚焦在 $$0 < \text{pass} < 1$$ 挑战前沿；（4）<strong>多异构领域混训</strong>触发跨任务策略迁移；（5）<strong>ProRL v2 余弦长度调度与分段序列拓展</strong>防止空洞刷长度。\\
+3.  <strong>A16 解答</strong>：Scale RL 边界的核心策略围绕 ProRL 谱系展开：（1）<strong>周期性 Reference Policy Reset 与优化器状态清零</strong>，消除随训练增长的 KL 死拉力；（2）<strong>Clip-Higher 与熵管理</strong>保护罕见探索分支；（3）<strong>Dynamic Sampling + 动态难度课程</strong>把算力持续聚焦在 $$0 < \text{pass} < 1$$ 挑战前沿；（4）<strong>多异构领域混训</strong>触发跨任务策略迁移；（5）<strong>ProRL v2 余弦长度调度与分段序列拓展</strong>防止空洞刷长度。
 
       <strong>Agentic 差异</strong>：Agentic 长周期 Scale 除步数外还需 Scale <strong>环境复杂度与交互轮数课程（Multi-Turn Horizon Scaling）</strong>，由 $$2\sim 4$$ 步浅任务逐步推进至 $$20\sim 50$$ 步长程任务，并结合 TITO 与环境沙盒弹性扩缩。
 

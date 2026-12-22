@@ -2,15 +2,18 @@
 
 系统覆盖大语言模型强化学习（LLM RL）与 Agentic RL 算法原理、策略优化演进、MoE 训推一致性、推理边界 Scaling 与大规模分布式 Infra 的中文工程讲义。
 
+> **🌐 在线网页版直读（无需下载 PDF）**：访问 [GitHub Pages 在线讲义](https://bestdreamy.github.io/llm-rl-doc/)（或本地零依赖预览 `python scripts/build_web.py --serve`），全站支持 **代码块右上角「一键复制」**、KaTeX 公式完整渲染、明暗主题切换与全书全文检索；仓库 Markdown 版本亦可直接通过 [`gitbook/SUMMARY.md`](gitbook/SUMMARY.md) 在线阅读。
+
 ---
 
 ## 项目简介
 
 本讲义面向希望系统构建 **LLM 强化学习（RLVR / RLHF）** 与 **Agentic RL** 算法与系统全栈认知的研发工程师、研究员、**希望从零建立直觉的初学者**与面试备考者。
 
-全书共 **7 个阶段、15 章 + 1 篇术语表附录**，以**零门槛全景直觉 + 算例解码公式 + 19 道核心算法问题与 16 道核心 Infra 问题**深度穿插于各章理论推导、工程配置剖析与章末「思考与追问」中：
+全书共 **8 个阶段、16 章 + 1 篇术语表附录**，以**零门槛全景直觉 + 算例解码公式 + 19 道核心算法问题与 16 道核心 Infra 问题**深度穿插于各章理论推导、工程配置剖析与章末「思考与追问」中：
 
-- **以图带路 $\to$ Show Your Code $\to$ 对照实证**：全书配备 **50 幅全链路原理图解** 与 **40+ 段可运行代码示例**，每章开篇配有**技术年轮（明确每项技术的提出年份与经典/演进/前沿分层）**，核心机制坚持**图解先行**，紧随逐行代码拆解与**可复现实验对照**，帮助初学者像亲手做过实验一样建立牢固记忆点。
+- **以图带路 $\to$ Show Your Code $\to$ 对照实证**：全书配备 **51 幅全链路原理图解** 与 **45+ 段可运行代码示例**，每章开篇配有**技术年轮（明确每项技术的提出年份与经典/演进/前沿分层）**，核心机制坚持**图解先行**，紧随逐行代码拆解与**可复现实验对照**，帮助初学者像亲手做过实验一样建立牢固记忆点。
+- **循序渐进实战大项目（可拆分成「算法 + Infra」两个独立项目，亦可一键合体）**：全书配套零第三方依赖的完整可运行工程 [`projects/`](projects/README.md)——第 1–8 章逐步组装 **项目一 [`algo_rlvr_reasoner/`](projects/algo_rlvr_reasoner/README.md)**（SFT `-100` 掩码 $\to$ RLVR/DPO/OPD $\to$ PPO/GRPO/CISPO/ProRL $\to$ MoE R3/IcePop），第 9–15 章逐步组装 **项目二 [`infra_async_engine/`](projects/infra_async_engine/README.md)**（72B 显存与 FP8 $\to$ Paged/Radix KV $\to$ LPT 打包与 Batch-Invariant 固定树 $\to$ TITO 与有界异步 APRIL），第 16 章通过 [`run_fullstack_demo.py`](projects/run_fullstack_demo.py) 合体为 **TinyRL-FullStack** 闭环！
 - **同行评审原文摘录（*Nature* / 顶会一作原话）**：在关键算法与系统节点直接引入经 *Nature*、*Ann. Math. Stat.*、*JMLR*、*NeurIPS*、*ICML*、*ICLR*、*SOSP*、*OSDI*、*SC*、*VLDB*、*FAST*、*EuroSys* 同行评审验证的论文原文摘录与直白中文导读，并配完整参考文献索引，兼顾科研溯源与工程落地。
 - **算法—系统协同视角（Co-design）**：不孤立讲公式，而是阐明每一个算法演进（如 Clip-Higher、GSPO 序列级比率、CISPO 保留高熵探索 token、Keep Routing、DPPO 散度约束、AReaL 解耦锚点）背后对应的显存约束、MoE 路由漂移、Batch Invariance 与长尾异步调度诱因。
 - **LLM RL 与 Agentic RL 显式对照**：全书在关键机制处设置「Agentic RL 场景差异」专题对照与延伸追问，系统对比单轮推理（Math / Code RLVR）与多轮长程交互（Tool-use / Sandbox / TITO / 环境反馈）在 Reward 设计、信用分配、KV Cache 前缀复用、Partial Rollout 与 Staleness 控制上的本质区别。
@@ -27,9 +30,10 @@
 | 4. 显存、精度与推理引擎 | 资源建模与 Serving | GRPO 显存构成与 CPU Offload、INT8/FP8、KV Cache 传输与多卡通信、vLLM vs SGLang | 2 周 |
 | 5. 分布式与异步 Infra ★ | 大规模训练与确定性 | 多机反向传播、Loss 多 All-Reduce Bug、EP 吞吐、Long-Context 重叠、Batch Invariance、异步/Partial Rollout | 2–3 周 |
 | 6. 框架剖析与选型实战 | 系统对比与落地决策 | AReaL vs slime 瓶颈视角、slime 数据流与 Megatron 整合、VeRL/TRL/Unsloth/AReaL/slime 选型 | 1 周 |
+| 7. 循序渐进双线大项目 | 算法与 Infra 合体落地 | 项目一 `algo_rlvr_reasoner`（Ch1–8）、项目二 `infra_async_engine`（Ch9–15）及 `TinyRL-FullStack` 合体 | 1–2 周 |
 
 <details>
-<summary><strong>展开查看完整章节目录（15 章 + 附录）</strong></summary>
+<summary><strong>展开查看完整章节目录（16 章 + 附录）</strong></summary>
 
 - **Part 0：直观入门、数学基础与强化学习基石**
   - 第 1 章：[从 SFT 到 Agentic RL：大模型训练概念与闭环全景](gitbook/s0-00-intro-rl-intuition.md)
@@ -53,6 +57,8 @@
 - **Part 6：主流 RL 框架剖析与工程选型实战**
   - 第 14 章：[`slime` 与 `AReaL` 架构深度剖析](gitbook/s6-01-slime-areal-arch.md)
   - 第 15 章：[主流框架全景对比与选型实战（VeRL / TRL / Unsloth / AReaL / slime）](gitbook/s6-02-framework-selection.md)
+- **Part 7：全书综合实战：循序渐进大项目与工程落成**
+  - 第 16 章：[全书实战大项目：算法与 Infra 双主线及全栈合体](gitbook/s7-01-capstone-projects.md)
 - **附录**
   - 附录 A：[LLM RL 与 Infra 核心术语表](gitbook/appendix-glossary.md)
 

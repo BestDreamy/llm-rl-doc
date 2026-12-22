@@ -335,6 +335,13 @@ print(f"FP8  zeros={sum(q==0 for q in q_fp8[:-1])}/7, rel_err={err_fp8*100:.2f}%
 \end{itemize}
 \end{experiment}
 
+\begin{tryit}[：全书循序渐进 Capstone 积木组装（第 9 章 $\to$ 项目二 \code{stage1}）]
+从本章起开启 \textbf{项目二（Infra 主线 Capstone：\code{infra\_async\_engine}，对应第 9--15 章）}！在 \code{projects/infra\_async\_engine/stage1\_precision\_memory.py} 中组装四大底层资源引擎积木：72B GRPO 静态显存规划器（\code{1440 GB -> 288 GB}）、\code{fp32\_to\_bf16} 冻死与 FP32 主权重对照、\code{INT8} vs \code{FP8 E4M3} 离群误差（\code{84.0\% -> 3.23\%}）以及 \code{Chunked CE}（\code{32x} 显存降幅且数学零误差）。立即运行第 1 站基准压测：
+\begin{lstlisting}[language=bash]
+python projects/infra_async_engine/stage1_precision_memory.py
+\end{lstlisting}
+\end{tryit}
+
 \begin{summary}
 \begin{itemize}
   \item I1 核心结论：无 CPU Offload 时，GRPO 逻辑上有 Actor、Reference、Rollout 三个角色；通过去 Critic/RM（GRPO 天生优势）、共卡参重指针共享（$18\Psi$）与去 KL（DAPO/GSPO 降至仅 \textbf{1 个 Actor，$16\Psi$}）可逐步瘦身；启用全面 CPU Offload（ZeRO-Offload + Ref/KV 卸载）后常驻 GPU 模型静态开销可压缩至 $2\Psi$ 级别，\textbf{节省 $75\%\sim 90\%$ 静态显存}。

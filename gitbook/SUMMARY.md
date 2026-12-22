@@ -38,6 +38,10 @@
 * [`slime` 与 `AReaL` 架构深度剖析](s6-01-slime-areal-arch.md)
 * [主流框架全景对比与选型实战（VeRL / TRL / Unsloth / AReaL / slime）](s6-02-framework-selection.md)
 
+## 全书综合实战：循序渐进大项目与工程落成
+
+* [全书实战大项目：算法与 Infra 双主线及全栈合体](s7-01-capstone-projects.md)
+
 ## 附录
 
 * [LLM RL 与 Infra 核心术语表](appendix-glossary.md)

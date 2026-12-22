@@ -47,11 +47,10 @@
 刚经过预训练（Pretraining）的基座模型只会“续写文章”——你问它“`17 * 24 等于多少？`”，它可能继续帮你往下编第二道题“`18 * 25 等于多少？`”，因为它以为自己在续写一份数学试卷。
 
 <strong>SFT（Supervised Fine-Tuning，监督微调）</strong>的目的非常单纯：<strong>把模型从“续写接龙器”改造成“老实回答问题的助手”</strong>。训练数据的格式就是一份人工写好标准答案的问答集：
-\begin{quote}
 
-`Prompt (问题): "请计算 17 * 24，并给出简短步骤。"` \\
-`Response (标准答案): "17*20=340，17*4=68，相加得 408。"`
-\end{quote}
+> `Prompt (问题): "请计算 17 * 24，并给出简短步骤。"`
+>
+> `Response (标准答案): "17*20=340，17*4=68，相加得 408。"`
 
 在代码里，我们会把 Prompt 和 Response 拼成一串 Token 送进大模型，让模型预测每个位置的下一个词。但有一个<strong>新手必踩的大细节：我们只想教模型背熟“怎么回答”，绝不想浪费力气教它背诵“问题本身”！</strong>因此在 PyTorch 里，会把 Prompt 部分的标签统一设为 `-100`（PyTorch 交叉熵的默认忽略值 `ignore_index=-100`）：
 
@@ -368,6 +367,20 @@ print("训练后各选项概率:", F.softmax(logits, dim=-1).detach().round(deci
   - <strong>第 7–8 章（MoE 训推不一致与边界 Scaling）</strong>：为什么一模一样的算法放到 DeepSeek 这种 671B 稀疏 MoE 上会突然炸成乱码？RL 到底只是在“压缩现有会的题”，还是真能向外突破能力边界？
 
   - <strong>第 9–15 章（分布式与异步 Infra 全景）</strong>：8 张 80GB 显卡为啥塞不下 72B GRPO 训练？为什么锁死 `temperature=0` 换个并发批大小依然会结果漂移？千卡集群里最慢 5% 长尾怎么靠 AReaL 和 `slime` 的异步流水线消灭？
+
+  - <strong>第 16 章（循序渐进双线大项目与全栈合体）</strong>：学完可独立交付 <strong>项目一（算法主线 `algo_rlvr_reasoner`）</strong> 与 <strong>项目二（Infra 主线 `infra_async_engine`）</strong>，并用总入口 `run_fullstack_demo.py` 将两者合体为端到端闭环！
+
+{% hint style="success" %}
+**动手试试：全书循序渐进 Capstone 积木组装（第 1 章 $$\to$$ 项目一 `step1`）**
+
+本讲义配套<strong>零第三方依赖的循序渐进工程项目</strong>（位于仓库 `projects/` 目录），你可以选择拆成<strong>算法大项目</strong>（第 1–8 章）+ <strong>Infra 大项目</strong>（第 9–15 章）分别交付，也可以在第 16 章直接合体联动。
+本章解锁 <strong>项目一第 1 块积木</strong> `projects/algo_rlvr_reasoner/step1_policy_model.py`：用纯 Python 实现真实可微的 4 步自回归推理策略网络 `MicroAutoregressiveLM`、Prompt 屏蔽掩码 `ignore_index=-100` 的冷启动 SFT，以及记录 `old_logprobs` 的 `rollout()` 黑匣子。立即运行第一块积木（实测 SFT 在简单题上手即通，但在 Hard 组合题上因曝光偏差 `Pass@1` 仅为 `16.7%`）：
+
+```bash
+python projects/algo_rlvr_reasoner/step1_policy_model.py
+```
+
+{% endhint %}
 
 {% hint style="info" %}
 **本章小结**

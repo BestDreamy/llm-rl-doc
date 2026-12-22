@@ -24,12 +24,12 @@
 | <strong>三、PPO、GRPO 与后继演进算法族</strong> |  |  |
 | PPO-Clip | 截断近端策略优化 | 用 $$\min(r_t\hat{A}_t, \operatorname{clip}(r_t,1-\epsilon,1+\epsilon)\hat{A}_t)$$ 四象限单边阻断过大策略跨步，维持一阶信赖域稳定。 |
 | GRPO | 组相对策略优化 | 取消独立 Critic，对同一 Prompt 组内 $$G$$ 条回答的奖励直接标准化算出优势，极大节省显存。 |
-| Dr.GRPO | 无偏修正 GRPO | 去除组内 $$\text{std}(R)$$ 除法和单条长度 $$|y_i|$$ 除法，消除难度偏置与长短答案权重畸变。 |
+| Dr.GRPO | 无偏修正 GRPO | 去除组内 $$\text{std}(R)$$ 除法和单条长度 $$\lvert y_i\rvert$$ 除法，消除难度偏置与长短答案权重畸变。 |
 | DAPO | 解耦剪裁与动态采样 | 提出 Clip-Higher（不对称放宽 $$\epsilon_{\text{high}}$$ 防熵坍缩）、Dynamic Sampling（剔除全对/全错组）、Token-Mean 与软过长塑造。 |
 | GSPO | 组序列策略优化 | 将重要性比率上升至长度归一化序列级几何平均 $$s_i(\theta)$$ 统一裁剪，消除粒度失配并天然平稳 MoE 波动。 |
 | CISPO | 截断 IS 权重优化 | 改为对重要性权重直接做 Stop-Gradient 裁剪而不清零目标函数本身，彻底挽救低概率高熵探索 token 的梯度。 |
 | SAPO | 软自适应门控策略 | 用平滑连续的 Sigmoid 软门控替代硬阶跃截断，兼顾低概率 token 与序列级平稳渐近衰减。 |
-| DPPO | 散度近端策略优化 | 放弃依赖间接比率边界的经验性裁剪，直接用绝对散度约束 $$D(\pi_{\text{old}} \,\|\, \pi_\theta) \le \delta$$（如 Binary-KL）构造紧致 Trust Region。 |
+| DPPO | 散度近端策略优化 | 放弃依赖间接比率边界的经验性裁剪，直接用绝对散度约束 $$D(\pi_{\text{old}} \,\Vert \, \pi_\theta) \le \delta$$（如 Binary-KL）构造紧致 Trust Region。 |
 | MaxRL / SimKO | 最大似然 / 平滑优化 | 从精确极大似然级数（针对高 $$\text{pass@}k$$）与非对称梯度重分配（保多样性并严厉压制高危错选）改进 GRPO 坍缩现象。 |
 | Decoupled PPO | 解耦锚点 PPO（AReaL） | 将行为采样分布 $$\pi_{\text{behav}}$$（仅作 IS 修正基准）与近端信任域参考锚点 $$\pi_{\text{prox}}$$ 拆开，以稳定吞吐多步滞后的全异步数据。 |
 | <strong>四、MoE RL 与训推一致性</strong> |  |  |

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""为 gitbook/assets/*.svg 生成全书 50 幅矢量配图（免 XeLaTeX / pdf2svg）。"""
+"""为 gitbook/assets/*.svg 生成全书 51 幅矢量配图（免 XeLaTeX / pdf2svg）。"""
 import math
 from pathlib import Path
 from xml.sax.saxutils import escape
@@ -1026,7 +1026,52 @@ def build_all():
     c.text(725, 200, "极长尾异步", fs=11, bold=True)
     c.save("s6-02-framework-selection-1.svg")
 
-    print(f"Generated 50 SVGs into {OUT_DIR}")
+    # 28. s7-01-capstone-projects-1.svg : Dual-Track Progressive Capstone & FullStack Bus
+    c = SvgCanvas(860, 390, "Dual-Track Capstone and TinyRL-FullStack")
+    c.text(430, 24, "全书双线实战大项目全景：算法 (Ch1-8) + Infra (Ch9-15) 双独立工程 + 中路全栈合体总线", fs=13.5, bold=True)
+    c.text(145, 52, "项目一：algo_rlvr_reasoner (第 1-8 章)", fs=12.5, bold=True, color=C_GREEN_BD)
+    c.text(430, 52, "TinyRL-FullStack 联调总线", fs=12.5, bold=True, color=C_PURPLE_BD)
+    c.text(715, 52, "项目二：infra_async_engine (第 9-15 章)", fs=12.5, bold=True, color=C_BLUE_BD)
+
+    algo_steps = [
+        (68, "step1: 策略底座与 SFT", "4步 LM / -100掩码 / Rollout / k1-k3"),
+        (146, "step2: 奖励、DPO 与 OPD", "RLVR 格式门控 / Cal-DPO / 教师蒸馏"),
+        (224, "step3: 策略优化谱系", "PPO -> GRPO -> DAPO/CISPO + ProRL"),
+        (302, "step4: MoE 护盾", "Top-2/8 路由分叉 / TIS / IcePop / R3"),
+    ]
+    for y, t1, t2 in algo_steps:
+        c.box(22, y, 246, 60, [t1, t2], fill=C_GREEN_BG, stroke=C_GREEN_BD, fs=11)
+    for y in (128, 206, 284):
+        c.arrow(145, y, 145, y + 18, color=C_GREEN_BD)
+
+    infra_steps = [
+        (68, "stage1: 显存与低精度", "72B规划 / FP32主账本 / FP8 / 分块CE"),
+        (146, "stage2: Paged & Radix KV", "16-tok 分页 / 树前缀复用 / LRU淘汰"),
+        (224, "stage3: 并行与批不变核", "8-Rank LPT / 固定二叉树零漂移"),
+        (302, "stage4: TITO 与有界异步", "防BPE撕裂 / Staleness门控 / APRIL"),
+    ]
+    for y, t1, t2 in infra_steps:
+        c.box(592, y, 246, 60, [t1, t2], fill=C_BLUE_BG, stroke=C_BLUE_BD, fs=11)
+    for y in (128, 206, 284):
+        c.arrow(715, y, 715, y + 18, color=C_BLUE_BD)
+
+    bus_nodes = [
+        (96, "采样与缓存协议", "Token IDs + old_logp", "Radix 前缀命中与锁页"),
+        (188, "TITO 与有界队列", "Sandbox loss_mask=0", "过滤过期样本 (tau <= 3)"),
+        (280, "确定更新与版本同步", "CISPO + IcePop + FixedTree", "权重热更 version += 1"),
+    ]
+    for y, b1, b2, b3 in bus_nodes:
+        c.box(322, y, 216, 70, [b1, b2, b3], fill=C_PURPLE_BG, stroke=C_PURPLE_BD, fs=11)
+    c.arrow(430, 166, 430, 188, color=C_PURPLE_BD)
+    c.arrow(430, 258, 430, 280, color=C_PURPLE_BD)
+    c.arrow(268, 98, 322, 122, color=C_PURPLE_BD, dashed=True)
+    c.arrow(592, 176, 538, 138, color=C_PURPLE_BD, dashed=True)
+    c.arrow(592, 332, 538, 232, color=C_PURPLE_BD, dashed=True)
+    c.arrow(322, 312, 268, 260, color=C_PURPLE_BD, dashed=True)
+    c.arrow(592, 254, 538, 315, color=C_PURPLE_BD, dashed=True)
+    c.save("s7-01-capstone-projects-1.svg")
+
+    print(f"Generated 51 SVGs into {OUT_DIR}")
 
 
 if __name__ == "__main__":

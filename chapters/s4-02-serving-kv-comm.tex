@@ -257,6 +257,13 @@ print(f"15-Turn Agent Prefill: {agent_noprefix} -> {agent_radix} toks ({agent_no
 \end{itemize}
 \end{experiment}
 
+\begin{tryit}[：全书循序渐进 Capstone 积木组装（第 10 章 $\to$ 项目二 \code{stage2}）]
+本章在 \code{projects/infra\_async\_engine/stage2\_paged\_radix\_kv.py} 实现可实际并发分配、切分树边、引用计数加锁及 LRU 叶子回收的 \textbf{\code{PagedKVAllocator(block\_size=16)}}（显存碎片浪费从 \code{81.30\%} 降至 \code{0.95\%}）与 \textbf{\code{RadixTreeKVCache}}（在多轮 GRPO 与 Agent 会话混跑下实现 \code{72.29\%} 前缀缓存命中）。运行验证两套 KV 引擎数据结构：
+\begin{lstlisting}[language=bash]
+python projects/infra_async_engine/stage2_paged_radix_kv.py
+\end{lstlisting}
+\end{tryit}
+
 \begin{summary}
 \begin{itemize}
   \item I2：分布式推理利用 \textbf{PD 分离 + GPUDirect RDMA/NIXL + 逐层流水异步送信 + MLA/FP8 压缩 + Radix/APC 增量复用} 攻克 KV 传输；在计算侧则通过 \textbf{Attention DP + Wide-EP（DeepEP 双微批乒乓重叠）} 压低多卡通信延迟。

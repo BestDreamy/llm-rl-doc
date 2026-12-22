@@ -296,6 +296,17 @@ $$
 
 {% endhint %}
 
+{% hint style="success" %}
+**动手试试：全书循序渐进 Capstone 积木组装（第 7 章 $$\to$$ 项目一 `step4`）**
+
+本章构建 <strong>项目一第 4 块积木</strong> `projects/algo_rlvr_reasoner/step4_moe_mismatch_guard.py`：在策略上挂载真实可微 Top-2/8 稀疏专家路由器 `SparseMoEGuardWrapper`，在推理扰动 $$\sigma=0.75$$ 下同台对比 `naive`、`tis`、`icepop`（双边静音 $$2.9\%$$ 异常飘移词）与 `r3` Keep-Routing（将专家路由翻转次数从 `2171` 骤降至 `0`，极端尖刺从 `55` 降为 `5`）。运行实测对比：
+
+```bash
+python projects/algo_rlvr_reasoner/step4_moe_mismatch_guard.py
+```
+
+{% endhint %}
+
 {% hint style="info" %}
 **本章小结**
 
@@ -317,13 +328,13 @@ $$
 
 ## 参考答案、Agentic 对比与追问延伸
 
-1.  <strong>A11 解答与机制对比</strong>：五大主流策略分别为 <strong>R3/Keep Routing</strong>（推理录制并回放离散 Top-$$K$$ 专家路由掩码）、<strong>Keep Sampling Mask</strong>（记录并复现 Top-$$p$$/$$k$$ 支撑集截断）、<strong>TIS / MIS / IcePop / KPop</strong>（在目标权重处对 $$\pi_{\text{train}}/\pi_{\text{infer}}$$ 分别采取上截断、单边丢弃、双边区间 $$[\alpha,\beta]$$ 丢弃与二元 KL 自适应丢弃）、<strong>GSPO</strong>（序列级几何平均平滑）以及 <strong>FP32 Router / 批不变算子</strong>。\\
+1.  <strong>A11 解答与机制对比</strong>：五大主流策略分别为 <strong>R3/Keep Routing</strong>（推理录制并回放离散 Top-$$K$$ 专家路由掩码）、<strong>Keep Sampling Mask</strong>（记录并复现 Top-$$p$$/$$k$$ 支撑集截断）、<strong>TIS / MIS / IcePop / KPop</strong>（在目标权重处对 $$\pi_{\text{train}}/\pi_{\text{infer}}$$ 分别采取上截断、单边丢弃、双边区间 $$[\alpha,\beta]$$ 丢弃与二元 KL 自适应丢弃）、<strong>GSPO</strong>（序列级几何平均平滑）以及 <strong>FP32 Router / 批不变算子</strong>。
 
-      <strong>异步工程追问</strong>：在完全异步系统中，不仅 rollout 与 trainer 分离在跨机集群（传输每 token 每层数十字节路由 ID 会产生可观网络开销，且需修改推理机底层 Kernel 导出钩子），而且经过多步滞后参数更新后，如果强制用当前模型 $$\theta_k$$ 回放旧版本 $$\theta_{k-\tau}$$ 的专家选择，反而会强行阻止模型学习更优的新路由分布；而 IcePop 无需引擎改动、只需两端正常回传单标量 logprob 即可在损失侧静默过滤极端漂移，GSPO 则从序列平均粒度直接兼容异步偏移。\\
+      <strong>异步工程追问</strong>：在完全异步系统中，不仅 rollout 与 trainer 分离在跨机集群（传输每 token 每层数十字节路由 ID 会产生可观网络开销，且需修改推理机底层 Kernel 导出钩子），而且经过多步滞后参数更新后，如果强制用当前模型 $$\theta_k$$ 回放旧版本 $$\theta_{k-\tau}$$ 的专家选择，反而会强行阻止模型学习更优的新路由分布；而 IcePop 无需引擎改动、只需两端正常回传单标量 logprob 即可在损失侧静默过滤极端漂移，GSPO 则从序列平均粒度直接兼容异步偏移。
 
       <strong>Agentic 差异</strong>：多轮工具交互因 KV 前缀跨轮复用极易出现后期轮次路由大漂移，常采用“前缀重算全轨迹路由回放（Full-Trajectory R3）+ 严格分离环境 Observation Mask”。
 
-2.  <strong>A19 解答与 Dense vs MoE 对比</strong>：R1 确立了 RLVR 激发长思考与冷启动/RS/通用 RL 四阶段；V3.2 将 RL 算力拓展至 $$>10\%$$ 预训练预算，提出无偏 KL、离策略负样本序列掩码、Keep Routing、Keep Sampling Mask 四大稳定机制与大规模合成 Agent 环境；V4 进一步在 1M 上下文多规格 MoE 上引入 Rubric-Guided Self-Judging RL、多档位 Reasoning Effort 与 Multi-Teacher OPD。MoE RL 与 Dense RL 最大的不同在于 Top-$$K$$ 离散门控对精度/并行方式的极度敏感（级联路由分叉）、负载均衡失衡风险以及 EP All-to-All 带来的长尾通信开销。\\
+2.  <strong>A19 解答与 Dense vs MoE 对比</strong>：R1 确立了 RLVR 激发长思考与冷启动/RS/通用 RL 四阶段；V3.2 将 RL 算力拓展至 $$>10\%$$ 预训练预算，提出无偏 KL、离策略负样本序列掩码、Keep Routing、Keep Sampling Mask 四大稳定机制与大规模合成 Agent 环境；V4 进一步在 1M 上下文多规格 MoE 上引入 Rubric-Guided Self-Judging RL、多档位 Reasoning Effort 与 Multi-Teacher OPD。MoE RL 与 Dense RL 最大的不同在于 Top-$$K$$ 离散门控对精度/并行方式的极度敏感（级联路由分叉）、负载均衡失衡风险以及 EP All-to-All 带来的长尾通信开销。
 
       <strong>Agentic 差异</strong>：V3.2 起专门构建了跨代码沙盒、搜索、终端工具的海量环境以进行多轮 RL，V4 通过 Multi-Teacher OPD 把各专业领域 Agent 技能重新融合回单一大模型。
 

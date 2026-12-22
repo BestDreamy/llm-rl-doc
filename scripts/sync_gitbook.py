@@ -345,16 +345,36 @@ def convert_tex(ch, cnum, tex, labels):
         s = s.replace("---", "—").replace("--", "–")
         s = s.replace(r"\&", "&").replace(r"\%", "%").replace(r"\#", "#").replace(r"\_", "_").replace(r"\$", "$")
         s = s.replace(r"\{", "{").replace(r"\}", "}").replace(r"\quad", "　").replace(r"\qquad", "　　")
+        s = s.replace("``", "“").replace("''", "”")
+        # Strip trailing LaTeX \\ at end of line; mid-line \\ becomes newline
+        s = re.sub(r"[ \t]*\\\\(?:\[[^\]]*\])?[ \t]*\n", "\n", s)
+        s = re.sub(r"[ \t]*\\\\(?:\[[^\]]*\])?[ \t]*", "\n", s)
         return s
 
     def convert_inline_with_math(s):
         s = re.sub(r"(?<!\\)\$(?!\$)((?:\\.|[^$\\])+?)(?<!\\)\$", repl_imath, s)
         return convert_inline(s)
 
+    def sanitize_table_pipes(val):
+        if not isinstance(val, str):
+            return val
+        if val.startswith("$$") and val.endswith("$$"):
+            inner = val[2:-2]
+            inner = inner.replace(r"\|", r"\Vert ")
+            # Replace balanced |...| (like |y_i|) with \lvert ... \rvert
+            inner = re.sub(r"\|([^|]+)\|", r"\\lvert \1\\rvert", inner)
+            inner = inner.replace("|", r"\mid ")
+            return f"$${inner}$$"
+        return val.replace("|", r"\|")
+
     def convert_table_cell(s):
         res = convert_inline(s)
-        # Guard raw | inside math placeholders during table rendering
-        return res
+        for ph_k in re.findall(r"\x00PH\d+\x00", res):
+            val = placeholders.get(ph_k)
+            if isinstance(val, str) and "|" in val:
+                new_ph = put_ph(sanitize_table_pipes(val), block=False)
+                res = res.replace(ph_k, new_ph)
+        return res.replace("|", r"\|")
 
     # 6. Tables: \begin{table}...\end{table}, \begin{tabularx}, \begin{tabular}, \begin{longtable}
     tab_idx = [0]
@@ -386,7 +406,7 @@ def convert_tex(ch, cnum, tex, labels):
                 m = re.match(r"\\begin\{tabular\}\{", tbody)
                 spec_end = match_brace(tbody, m.end() - 1)
                 tbody = tbody[spec_end:].replace(r"\end{tabular}", "")
-            md_tab = convert_tabular(tbody, convert_inline)
+            md_tab = convert_tabular(tbody, convert_table_cell)
             hdr = f"\n**表 {cnum}.{tab_idx[0]}　{cap}**\n" if cap else "\n"
             out.append(put_ph(hdr + md_tab, block=True))
         pos = e
@@ -410,7 +430,26 @@ def convert_tex(ch, cnum, tex, labels):
             m = re.match(r"\\begin\{tabular\}\{", tbody)
             spec_end = match_brace(tbody, m.end() - 1)
             tbody = tbody[spec_end:].replace(r"\end{tabular}", "")
-        out.append(put_ph(convert_tabular(tbody, convert_inline), block=True))
+        out.append(put_ph(convert_tabular(tbody, convert_table_cell), block=True))
+        pos = e
+    tex = "".join(out) + tex[pos:]
+
+    # Convert \begin{quote} ... \end{quote} into clean Markdown blockquotes
+    out, pos = [], 0
+    while (env := find_env(tex, ("quote",), pos)):
+        b, e, _ = env
+        out.append(tex[pos:b])
+        qbody = tex[b:e]
+        qbody = re.sub(r"^\\begin\{quote\}", "", qbody)
+        qbody = re.sub(r"\\end\{quote\}$", "", qbody)
+        qbody = re.sub(r"\\(small|footnotesize|itshape|raggedright|rmfamily)\b", "", qbody)
+        qbody = convert_inline(qbody).strip()
+        qlines = []
+        for ql in qbody.splitlines():
+            qls = ql.strip()
+            if qls:
+                qlines.append(f"> {qls}")
+        out.append("\n\n" + "\n>\n".join(qlines) + "\n\n" if qlines else "\n")
         pos = e
     tex = "".join(out) + tex[pos:]
 
@@ -532,6 +571,11 @@ def main():
     (OUT / "README.md").write_text(
         "# LLM 强化学习与工程实践讲义\n\n"
         "系统覆盖 LLM RL 与 Agentic RL 的数学基石、策略优化算法演进、MoE 训推一致性与大规模分布式 Infra 的开源中文讲义。\n\n"
+        "{% hint style=\"info\" %}\n"
+        "**在线网页版使用提示与全书实战大项目**\n\n"
+        "- **代码块一键复制**：全书每段代码块右上角均配备高对比度「复制代码」按钮，点击即刻复制完整命令或脚本。\n"
+        "- **双线循序渐进大项目（零第三方依赖可直接运行）**：第 1–8 章逐步组装算法主线 `algo_rlvr_reasoner`，第 9–15 章逐步组装系统主线 `infra_async_engine`，详见 [第 16 章：全书实战大项目](s7-01-capstone-projects.md)（支持 `--mode algo`、`--mode infra` 与合体 `--mode fullstack`）。\n"
+        "{% endhint %}\n\n"
         "## 学习路线\n\n" + route_md,
         encoding="utf-8",
     )

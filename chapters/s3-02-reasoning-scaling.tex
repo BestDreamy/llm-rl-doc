@@ -255,6 +255,13 @@ class ProRLReferenceManager:
 周期性重置 Reference Policy（$\pi_{\text{ref}} \leftarrow \pi_\theta$）不仅有算法边界拓展收益，在工程系统里还有一个直接的\textbf{显存大红利}：在同步或共卡部署架构中，当你准备执行 Reset 前的最后时刻，若原本需要两套独立权重留驻显存或 CPU 内存（初始 $\pi_{\text{init}}$ 与当前 $\pi_\theta$），随着滑动更新策略成熟，在需要重置切换瞬间往往可以直接从刚刚广播到推理机的最新 BF16 权重快照覆写 CPU/GPU Ref 缓冲区，而无需永久锁定原始预训练 Checkpoint。另一方面，由于周期重置后策略被允许走出更远的距离，务必配合监控\textbf{通用语言流畅度与灾难遗忘评测集（如 IFEval、MMLU-Pro）}，或混入少量通用/OPD 数据防走偏。
 \end{engineering}
 
+\begin{tryit}[：项目一【算法主线 Capstone】正式合龙与全链路总验收（第 8 章）]
+将本章的周期滑动锚点 \code{kl\_reset\_every=10} 接回 \code{step3\_pg\_ppo\_grpo.py} 后，由第 1--8 章一路搭建的\textbf{独立作品集项目一（\code{algo\_rlvr\_reasoner}）正式全部落成！} 从随机基座（\code{Overall@1=1.7\%}）到冷启动 SFT（\code{46.9\%}，\code{Hard@1=16.7\%}）再到 \code{CISPO+ProRL}（\code{Overall@1=100.0\%}，\code{Hard@1=100.0\%}），一键运行整套算法演进总报告：
+\begin{lstlisting}[language=bash]
+python projects/algo_rlvr_reasoner/run_capstone_algo.py
+\end{lstlisting}
+\end{tryit}
+
 \begin{summary}
 \begin{itemize}
   \item A18 阐明推理能力跨越“Pretraining（知识与组合原语）$\to$ Mid-training（长程 CoT 骨干）$\to$ Cold-Start SFT（格式与工具结构）$\to$ RL（自省纠错与搜索）”四级接力。

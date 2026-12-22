@@ -84,9 +84,9 @@ Agentic RL 的 Multi-Turn Rollout 极其适合结合 <strong>Mooncake / SGLang H
 **同行评审文献原文摘录：Dao et al. (<em>NeurIPS</em>, 2022, FlashAttention)**
 
 <strong>原文摘录：</strong>
-\begin{quote}\small\itshape
-``We propose FlashAttention, an IO-aware exact attention algorithm that uses tiling to reduce the number of memory reads/writes between GPU high bandwidth memory (HBM) and GPU on-chip SRAM.''
-\end{quote}
+
+> “We propose FlashAttention, an IO-aware exact attention algorithm that uses tiling to reduce the number of memory reads/writes between GPU high bandwidth memory (HBM) and GPU on-chip SRAM.”
+
 <strong>核心中文意译：</strong>作者从显卡硬件分级存储出发指出，传统注意力慢并非算力不足，而是反复往返高延迟显存（HBM）；通过将 $$Q,K,V$$ 切片装入高速片上 SRAM 分块归约（Tiling），在不牺牲一丝数学精确性的前提下把显存读写瓶颈压降至亚平方级别——这也正成为现代 Prefill、PagedAttention 与 Sequence Packing 的共通核基。
 
 {% endhint %}
@@ -127,13 +127,13 @@ Agentic RL 的 Multi-Turn Rollout 极其适合结合 <strong>Mooncake / SGLang H
 **同行评审文献原文摘录：Kwon et al. (<em>SOSP</em>, 2023) & Zheng et al. (<em>NeurIPS</em>, 2024)**
 
 <strong>原文摘录 1（SOSP 2023，vLLM PagedAttention 解决连续预分配显存浪费）：</strong>
-\begin{quote}\small\itshape
-``The chunk pre-allocation scheme in existing systems has three primary sources of memory wastes: reserved slots for future tokens, internal fragmentation due to over-provisioning for potential maximum sequence lengths, and external fragmentation from the memory allocator like the buddy allocator.''
-\end{quote}
+
+> “The chunk pre-allocation scheme in existing systems has three primary sources of memory wastes: reserved slots for future tokens, internal fragmentation due to over-provisioning for potential maximum sequence lengths, and external fragmentation from the memory allocator like the buddy allocator.”
+
 <strong>原文摘录 2（NeurIPS 2024，SGLang RadixAttention 前缀树与按叶淘汰）：</strong>
-\begin{quote}\small\itshape
-``Unlike existing systems that discard the KV cache after a generation request finishes, our system retains the cache for prompts and generation results in a radix tree, enabling efficient prefix search, reuse, insertion, and eviction... By evicting leaves first, we enable the re-use of their common ancestors until those ancestors become leaves and are also evicted.''
-\end{quote}
+
+> “Unlike existing systems that discard the KV cache after a generation request finishes, our system retains the cache for prompts and generation results in a radix tree, enabling efficient prefix search, reuse, insertion, and eviction... By evicting leaves first, we enable the re-use of their common ancestors until those ancestors become leaves and are also evicted.”
+
 <strong>核心中文意译：</strong>两篇分别发表于操作系统顶会 SOSP 与机器学习顶会 NeurIPS 的开创性工作奠定了当代 RL Rollout 引擎底座：PagedAttention 借鉴操作系统虚拟内存分页机制彻底铲除了连续大块预留、内部冗余与外部内存碎片三大显存浪费；而 RadixAttention 进一步将生成的公共前缀用基数树保留下来、LRU 优先驱逐冷叶子节点，天然匹配 GRPO 组内 $$G$$ 路分支及多轮工具对话复用的需求。
 
 {% endhint %}
@@ -251,6 +251,17 @@ print(f"15-Turn Agent Prefill: {agent_noprefix} -> {agent_radix} toks ({agent_no
 
 {% endhint %}
 
+{% hint style="success" %}
+**动手试试：全书循序渐进 Capstone 积木组装（第 10 章 $$\to$$ 项目二 `stage2`）**
+
+本章在 `projects/infra_async_engine/stage2_paged_radix_kv.py` 实现可实际并发分配、切分树边、引用计数加锁及 LRU 叶子回收的 <strong>`PagedKVAllocator(block_size=16)`</strong>（显存碎片浪费从 `81.30%` 降至 `0.95%`）与 <strong>`RadixTreeKVCache`</strong>（在多轮 GRPO 与 Agent 会话混跑下实现 `72.29%` 前缀缓存命中）。运行验证两套 KV 引擎数据结构：
+
+```bash
+python projects/infra_async_engine/stage2_paged_radix_kv.py
+```
+
+{% endhint %}
+
 {% hint style="info" %}
 **本章小结**
 
@@ -274,17 +285,17 @@ print(f"15-Turn Agent Prefill: {agent_noprefix} -> {agent_radix} toks ({agent_no
 
 ## 参考答案、Agentic 对比与追问延伸
 
-1.  <strong>I2 解答</strong>：KV cache 传输优化包括：（1）<strong>PD 分离解耦（NIXL/Mooncake）</strong>，消除长提示 Prefill 对并发 Decode 的阻断；（2）<strong>GPUDirect RDMA/NVLink P2P</strong> 零拷贝高速直推；（3）<strong>逐层异步流水重叠</strong>（算第 $$l+1$$ 层同时传第 $$l$$ 层 KV）；（4）<strong>MLA/GQA 结构缩减与 FP8 量化压缩</strong> KV 体量；（5）<strong>前缀感知增量传块</strong>与 CPU/NVMe HiCache 缓存池。多卡通信优化包括：拆解传统跨机纯 TP，改为 <strong>Attention DP + Wide-EP</strong>、<strong>DeepEP IBGDA 零 CPU 参与异步传输</strong>，以及利用 <strong>Dual-Batch Ping-Pong 微批乒乓</strong> 把网络 All-to-All 掩盖于计算之后。\\
+1.  <strong>I2 解答</strong>：KV cache 传输优化包括：（1）<strong>PD 分离解耦（NIXL/Mooncake）</strong>，消除长提示 Prefill 对并发 Decode 的阻断；（2）<strong>GPUDirect RDMA/NVLink P2P</strong> 零拷贝高速直推；（3）<strong>逐层异步流水重叠</strong>（算第 $$l+1$$ 层同时传第 $$l$$ 层 KV）；（4）<strong>MLA/GQA 结构缩减与 FP8 量化压缩</strong> KV 体量；（5）<strong>前缀感知增量传块</strong>与 CPU/NVMe HiCache 缓存池。多卡通信优化包括：拆解传统跨机纯 TP，改为 <strong>Attention DP + Wide-EP</strong>、<strong>DeepEP IBGDA 零 CPU 参与异步传输</strong>，以及利用 <strong>Dual-Batch Ping-Pong 微批乒乓</strong> 把网络 All-to-All 掩盖于计算之后。
 
       <strong>Agentic 差异</strong>：多轮沙盒延迟下需要结合粘性路由（Prefix-Aware Routing）将同一会话后续轮次送回保留其 Radix/HiCache 历史的同一实例群，最大化避免跨节点大 KV 重传与重算。
 
-2.  <strong>I5 解答</strong>：Continuous batching 在 RL 中会产生四类冲突：（1）动态并发改变步长 Batch Size，破坏算子归约树一致性、触发 MoE 路由分叉；（2）大量长思维链导致 KV 枯竭和 Preemption 重算雪崩；（3）体重更新时新旧请求混杂破坏策略同源性、不得不等待排空长尾；（4）Agentic 外部挂起空耗显存块。\\
+2.  <strong>I5 解答</strong>：Continuous batching 在 RL 中会产生四类冲突：（1）动态并发改变步长 Batch Size，破坏算子归约树一致性、触发 MoE 路由分叉；（2）大量长思维链导致 KV 枯竭和 Preemption 重算雪崩；（3）体重更新时新旧请求混杂破坏策略同源性、不得不等待排空长尾；（4）Agentic 外部挂起空耗显存块。
 
-      vLLM（Block-Table PagedAttention + APC 块哈希、重社区生态、V1 EngineCore、`sleep/wake`）vs SGLang（RadixAttention 前缀树、前瞻低调度延迟、CUDA IPC 极速热同步、`/abort_request` 原生支持、DeepEP 与确定性/TBO 前沿集成深度）定位各有侧重。\\
+      vLLM（Block-Table PagedAttention + APC 块哈希、重社区生态、V1 EngineCore、`sleep/wake`）vs SGLang（RadixAttention 前缀树、前瞻低调度延迟、CUDA IPC 极速热同步、`/abort_request` 原生支持、DeepEP 与确定性/TBO 前沿集成深度）定位各有侧重。
 
       <strong>Agentic 差异</strong>：多分支环境探索、同一任务上十余次 Tool-call 树形回溯几乎只有通过 RadixAttention 前缀树（或显式多级树缓存）才能避免指数级重算，这也是当前大型 Agentic RL 框架（如 `slime`）普遍首选 SGLang 的核心原因。
 
-3.  <strong>I6 解答</strong>：Rollout 阶段通过引擎暴露的 Prometheus 指标结合 Profiling 观测：`gpu_cache_usage_perc` / `token_usage`（KV 占用与饱和抢占数）、`cache_hit_rate`（前缀共享命中）、队列排队长度及真实有效 token 吞吐，并用 Nsight区分 Prefill（Tensor Core MFU）与 Decode（HBM 带宽利用率），勿轻信 `nvidia-smi` 假满载。\\
+3.  <strong>I6 解答</strong>：Rollout 阶段通过引擎暴露的 Prometheus 指标结合 Profiling 观测：`gpu_cache_usage_perc` / `token_usage`（KV 占用与饱和抢占数）、`cache_hit_rate`（前缀共享命中）、队列排队长度及真实有效 token 吞吐，并用 Nsight区分 Prefill（Tensor Core MFU）与 Decode（HBM 带宽利用率），勿轻信 `nvidia-smi` 假满载。
 
       <strong>关键辨析</strong>：在 <strong>RL 训练（Actor Forward/Backward）阶段本身不使用推理侧 KV Cache（其利用率为 0%）</strong>，因为整条轨迹已完整就绪，直接设置 `use_cache=False` 走 Packed FlashAttention 一次性计算；此时应改查<strong>序列打包填充有效率、Training MFU、激活/Context-Parallel 通信缓冲区</strong>，并在共卡模式下严格核实切入训练前 Rollout 引擎的 KV 池已 100% 释放清零。
 

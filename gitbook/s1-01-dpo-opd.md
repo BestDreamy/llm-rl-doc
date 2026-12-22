@@ -125,10 +125,10 @@ $$
 
 | 方法 | 核心改进公式/机制 | 主要解决的病灶 |
 | :--- | :--- | :--- |
-| <strong>R-DPO / Length-Norm</strong> | 隐式奖励除以长度 $$\frac{1}{|y|}\log\frac{\pi_\theta}{\pi_{\text{ref}}}$$ 或在 Margin 中减 $$\alpha(|y_w|-|y_l|)$$ | 显式消除长回答偏好作弊 |
-| <strong>SimPO</strong> | 无 $$\pi_{\text{ref}}$$，直接用平均对数似然 $$\frac{\beta}{|y|}\log\pi_\theta(y\mid x)$$ 加目标间隔 $$\gamma$$（相当于比“均分”而不是比“总分”，文章写再长也刷不动） | 同时省去 Ref 显存与长度偏置 |
+| <strong>R-DPO / Length-Norm</strong> | 隐式奖励除以长度 $$\frac{1}{\lvert y\rvert}\log\frac{\pi_\theta}{\pi_{\text{ref}}}$$ 或在 Margin 中减 $$\alpha(\lvert y_w\rvert-\lvert y_l\rvert)$$ | 显式消除长回答偏好作弊 |
+| <strong>SimPO</strong> | 无 $$\pi_{\text{ref}}$$，直接用平均对数似然 $$\frac{\beta}{\lvert y\rvert}\log\pi_\theta(y\mid x)$$ 加目标间隔 $$\gamma$$（相当于比“均分”而不是比“总分”，文章写再长也刷不动） | 同时省去 Ref 显存与长度偏置 |
 | <strong>IPO</strong> | 用平方回归 $$\big(\log\frac{\pi_\theta(y_w)\pi_{\text{ref}}(y_l)}{\pi_{\text{ref}}(y_w)\pi_\theta(y_l)} - \frac{1}{2\tau}\big)^2$$ 替代无上界的 log-sigmoid（就像设好刚好够用的分差及格线 $$1/(2\tau)$$，达到就停手不再狂推） | 防止 Margin 趋于无穷导致确定性坍缩 |
-| <strong>DPO + SFT (NLL 正则) / Cal-DPO</strong> | 总损失叠加 $$-\lambda_{\text{nll}}\frac{\log \pi_\theta(y_w\mid x)}{|y_w|}$$，或校准绝对奖励尺度 | 锚定 $$y_w$$ 似然，彻底堵死 Likelihood Displacement |
+| <strong>DPO + SFT (NLL 正则) / Cal-DPO</strong> | 总损失叠加 $$-\lambda_{\text{nll}}\frac{\log \pi_\theta(y_w\mid x)}{\lvert y_w\rvert}$$，或校准绝对奖励尺度 | 锚定 $$y_w$$ 似然，彻底堵死 Likelihood Displacement |
 | <strong>Iterative / Online DPO</strong> | 每训若干步用当前 $$\pi_\theta$$ 在线采样新 $$(y_1, y_2)$$ 并由 Judge/Verifier 重标正负对 | 消除离线 OOD 盲区，逼近在线 RL 效果 |
 
 {% hint style="danger" %}
@@ -334,6 +334,13 @@ print("Forward KL (SFT):", fit_best_student(False), "| Reverse KL (OPD):", fit_b
 **Agentic RL 场景差异**
 
 <strong>Agentic 场景下的 DPO 与 OPD 差异</strong>：在多轮工具交互中，直接做 Step-level/Trajectory-level DPO 极难构建同前缀严格配对的正负样本（环境反馈一旦分叉，后续状态完全不同）；而 <strong>OPD 天然适配多轮 Agentic</strong>：只需要学生与环境真实跑完一条轨迹（中间包含环境返回 $$o_t$$），在计算逆 KL 时对环境观测 token 屏蔽掩码（$$m_t = 0$$），教师模型仅需一次长上下文 Prefill 即可给学生全程每一轮的思考与工具调用动作打出密集纠正信号，完全不需要构造人工配对样本。
+
+{% endhint %}
+
+{% hint style="success" %}
+**动手试试：全书循序渐进 Capstone 积木组装（第 4 章 $$\to$$ 项目一 `step2`）**
+
+本章完成 `projects/algo_rlvr_reasoner/step2_reward_and_preference.py` 的另两块关键模块：<strong>`train_dpo()`</strong> 实时记录 `chosen_logp_delta`，对比 `nll_coef=0.0`（纯 DPO 困难题 `Hard@1` 仅 `20.8%`）与 `nll_coef=0.18`（Cal-DPO 跃升至 `100.0%`）；<strong>`train_opd()`</strong> 让弱学生自己在线 `rollout()`、强教师算 `tea_lp - stu_lp` 逐词密集优势，18 步即把难题 `Hard@1` 推高至 `90.6%`。可继续运行 `python projects/algo_rlvr_reasoner/step2_reward_and_preference.py` 直接对照二者差异。
 
 {% endhint %}
 

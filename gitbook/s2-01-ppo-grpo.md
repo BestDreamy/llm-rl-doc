@@ -333,6 +333,17 @@ def grpo_loss(new_logp, old_logp, ref_logp, adv, loss_mask,
 
 {% endhint %}
 
+{% hint style="success" %}
+**动手试试：全书循序渐进 Capstone 积木组装（第 5 章 $$\to$$ 项目一 `step3`）**
+
+本章在 `projects/algo_rlvr_reasoner/step3_pg_ppo_grpo.py` 的 `train_pg_algo()` 中正式点亮 <strong>`algo="ppo"`</strong>（Critic 价值估计 `predict_value` + 双边斜率不对称 `clip`）与 <strong>`algo="grpo"`</strong>（移除 Critic、$$G=8$$ 组内均值/方差归一化 + `k3` KL 惩罚，实测 `Overall@1` 达到 `97.9%`、`Hard@1` 跃升至 `96.9%`）。在继续深入第 6 章后 GRPO 变体前，先跑通第 5 章两种核心算法对比：
+
+```bash
+python projects/algo_rlvr_reasoner/step3_pg_ppo_grpo.py
+```
+
+{% endhint %}
+
 {% hint style="info" %}
 **本章小结**
 

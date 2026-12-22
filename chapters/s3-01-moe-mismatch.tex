@@ -325,6 +325,13 @@ def compute_moe_corrected_pg_loss(
 从 R1 到 V4 折射出一条鲜明的工业规律：\textbf{RL 不再只是微调尾巴上的 1\% 点缀，而是吞吐 $>10\%$ 算力、直接重塑模型核能力的核心训练阶段}。同时，RL 基础设施团队与算法团队的边界在 DeepSeek 体系中高度融合——如果没有 V3.2 的 FP8 混合精度支撑、DSA 长文本加速，以及 Keep Routing + Keep Sampling Mask 对 SGLang/自研推理引擎与训练栈的协同接口改造，万亿 MoE 模型的长时间 RL 根本跑不到收敛终点。
 \end{engineering}
 
+\begin{tryit}[：全书循序渐进 Capstone 积木组装（第 7 章 $\to$ 项目一 \code{step4}）]
+本章构建 \textbf{项目一第 4 块积木} \code{projects/algo\_rlvr\_reasoner/step4\_moe\_mismatch\_guard.py}：在策略上挂载真实可微 Top-2/8 稀疏专家路由器 \code{SparseMoEGuardWrapper}，在推理扰动 $\sigma=0.75$ 下同台对比 \code{naive}、\code{tis}、\code{icepop}（双边静音 $2.9\%$ 异常飘移词）与 \code{r3} Keep-Routing（将专家路由翻转次数从 \code{2171} 骤降至 \code{0}，极端尖刺从 \code{55} 降为 \code{5}）。运行实测对比：
+\begin{lstlisting}[language=bash]
+python projects/algo_rlvr_reasoner/step4_moe_mismatch_guard.py
+\end{lstlisting}
+\end{tryit}
+
 \begin{summary}
 \begin{itemize}
   \item MoE 模型的 Top-$K$ 离散路由使引擎间微小的算子与精度误差引发级联专家切换，造成严重的训推不一致。

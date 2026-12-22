@@ -183,6 +183,13 @@ print(f"G=32尾撞击={p_hit*100:.1f}% | 步长膨胀={s_step:.2f}x | Sync={s_tp
 \end{itemize}
 \end{experiment}
 
+\begin{tryit}[：项目二【Infra 主线 Capstone】合龙验收与第 16 章全栈合体预告（第 15 章）]
+至此，由第 9--15 章循序渐进搭建的\textbf{独立作品集项目二（\code{infra\_async\_engine}）正式完成组装！} 你可以立即一键跑出从 72B 显存、FP8 量化、Paged/Radix KV、8-Rank LPT、Batch Invariance 到 TITO 与有界异步 APRIL 的全栈压测报告；并在下一章（第 16 章）中将项目一与项目二彻底接通联调：
+\begin{lstlisting}[language=bash]
+python projects/infra_async_engine/run_capstone_infra.py
+\end{lstlisting}
+\end{tryit}
+
 \begin{summary}
 \begin{itemize}
   \item I16 核心选型口诀：\textbf{小卡 LoRA 快跑选 Unsloth，单机快速改公式选 TRL，中大规模全能基线选 VeRL，千亿 MoE 与多轮 TITO Agentic 生产首选 slime，极端长尾流式高吞吐首选 AReaL}。

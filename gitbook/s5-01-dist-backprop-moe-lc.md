@@ -63,9 +63,9 @@
 **同行评审文献原文摘录：Narayanan et al. (<em>SC</em>, 2021, Megatron-LM 3D 并行)**
 
 <strong>原文摘录：</strong>
-\begin{quote}\small\itshape
-``Different forms of parallelism interact in non-trivial ways... sub-optimal combinations of tensor and pipeline model parallelism can lead to up to $$2\times$$ lower throughput, even with high-bandwidth network links between servers; tensor model parallelism is effective within a node (DGX A100 server) due to its expensive all-reduce communication.''
-\end{quote}
+
+> “Different forms of parallelism interact in non-trivial ways... sub-optimal combinations of tensor and pipeline model parallelism can lead to up to $$2\times$$ lower throughput, even with high-bandwidth network links between servers; tensor model parallelism is effective within a node (DGX A100 server) due to its expensive all-reduce communication.”
+
 <strong>核心中文意译：</strong>在千卡并行中，张量并行（TP）每层都要做高昂的 `AllReduce`，因此必须锁死在拥有 NVLink 的单机内部（$$\le 8$$ 卡），跨机则改用流水（PP）、专家（EP）与数据分片（FSDP）——并行形态配错一眼直接腰斩 $$2\times$$ 集群吞吐。
 
 {% endhint %}
@@ -155,9 +155,9 @@ EP 对 RL 系统总体吞吐（Tokens/s/GPU）是一把鲜明的双刃剑（表 
 **同行评审文献原文摘录：Fedus, Zoph & Shazeer (<em>JMLR</em>, 2022, Switch Transformers)**
 
 <strong>原文摘录：</strong>
-\begin{quote}\small\itshape
-``A capacity factor greater than 1.0 creates additional buffer to accommodate for when tokens are not perfectly balanced across experts. If too many tokens are routed to an expert (referred to later as dropped tokens), computation is skipped...''
-\end{quote}
+
+> “A capacity factor greater than 1.0 creates additional buffer to accommodate for when tokens are not perfectly balanced across experts. If too many tokens are routed to an expert (referred to later as dropped tokens), computation is skipped...”
+
 <strong>核心中文意译：</strong>预训练 MoE 通过容量因子（Capacity Factor）直接“丢弃并跳过计算”溢出热点专家的 token 以保护步长吞吐；但放到 RL 阶段，丢弃恰好卡在推理解题分水岭的词元等价于让策略梯度出现结构性截断，故 RL 训练普遍需切换至全保留的 Dropless GroupedGEMM 或动态复制热点专家。
 
 {% endhint %}
@@ -205,13 +205,13 @@ EP 对 RL 系统总体吞吐（Tokens/s/GPU）是一把鲜明的双刃剑（表 
 **同行评审文献原文摘录：Liu et al. (<em>ICLR</em>, 2024, Ring Attention) & Zhao et al. (<em>VLDB</em>, 2023, PyTorch FSDP)**
 
 <strong>原文摘录 1（ICLR 2024，Ring Attention 长序列通信完全重叠）：</strong>
-\begin{quote}\small\itshape
-``We present a novel approach, Ring Attention with Blockwise Transformers (Ring Attention), which leverages blockwise computation of self-attention and feedforward to distribute long sequences across multiple devices while fully overlapping the communication of key-value blocks with the computation of blockwise attention.''
-\end{quote}
+
+> “We present a novel approach, Ring Attention with Blockwise Transformers (Ring Attention), which leverages blockwise computation of self-attention and feedforward to distribute long sequences across multiple devices while fully overlapping the communication of key-value blocks with the computation of blockwise attention.”
+
 <strong>原文摘录 2（VLDB 2023，PyTorch FSDP 预取消除通讯气泡）：</strong>
-\begin{quote}\small\itshape
-``Thirdly, although parameter sharding design inevitably inserts communications, which might block computations and introduces bubbles during execution, FSDP can squeeze out bubbles using an abundant set of tools to aggressively overlap communication with computation through operation reordering and parameter prefetching.''
-\end{quote}
+
+> “Thirdly, although parameter sharding design inevitably inserts communications, which might block computations and introduces bubbles during execution, FSDP can squeeze out bubbles using an abundant set of tools to aggressively overlap communication with computation through operation reordering and parameter prefetching.”
+
 <strong>核心中文意译：</strong>一纵（CP 长序列切分）与一横（FSDP2 参数状态切分）均依赖同一底层工程哲学：借由独立 NCCL 通信流提前异步预取下一个计算块或下一层参数，把原本阻塞显卡等待网络的“红绿灯气泡”严丝合缝藏入当前计算周期之后。
 
 {% endhint %}
@@ -311,6 +311,13 @@ optimizer.step(); optimizer.zero_grad()
 
 {% endhint %}
 
+{% hint style="success" %}
+**动手试试：全书循序渐进 Capstone 积木组装（第 11 章 $$\to$$ 项目二 `stage3`）**
+
+本章点亮 `projects/infra_async_engine/stage3_parallel_determinism.py` 的前半段核心逻辑：用 <strong>8-Rank LPT 启发式均衡打包</strong>将分布式反向障碍空转率从 `41.9%` 压降至 `1.7%`，并用可微分 `Multi-All-Reduce (+SUM / +AVG)` 故障注入函数定量验证梯度缩放错配如何令全局梯度裁剪失效。可立即执行或待第 12 章补完固定二叉树核后一并运行。
+
+{% endhint %}
+
 {% hint style="info" %}
 **本章小结**
 
@@ -336,11 +343,11 @@ optimizer.step(); optimizer.zero_grad()
 
 ## 参考答案、Agentic 对比与追问延伸
 
-1.  <strong>I7 解答</strong>：通过变长 `Sequence Packing` 拼接高离散长度序列、绑定精确 $$0/1$$ `loss_mask`、在末层以 Chunked Cross-Entropy 分块算完 FP32 对数概率并局部反传避免 $$BT\times V$$ OOM，再沿着 TP/CP/EP/PP/FSDP 逆序传播与归约梯度（且仅在最后 Micro-step 解除 `no_sync` 执行全局平均梯度归约）。相比预训练，RL 额外要求全局有效响应 token 归一化、严格剔除 Prompt/Obs 梯度，以及支持 MoE Keep Routing 前向钩子的反向传递。\\
+1.  <strong>I7 解答</strong>：通过变长 `Sequence Packing` 拼接高离散长度序列、绑定精确 $$0/1$$ `loss_mask`、在末层以 Chunked Cross-Entropy 分块算完 FP32 对数概率并局部反传避免 $$BT\times V$$ OOM，再沿着 TP/CP/EP/PP/FSDP 逆序传播与归约梯度（且仅在最后 Micro-step 解除 `no_sync` 执行全局平均梯度归约）。相比预训练，RL 额外要求全局有效响应 token 归一化、严格剔除 Prompt/Obs 梯度，以及支持 MoE Keep Routing 前向钩子的反向传递。
 
       <strong>Agentic 差异</strong>：Agentic 多轮序列中必须按 Turn 交错掩码（User/Tool 环境返回置 $$0$$，仅 Assistant 思考与工具调用生成段置 $$1$$），且多采用长度分桶（Length-Bucket）调度动态选择 CP 大小避免短轨迹空转。
 
-2.  <strong>A9 解答</strong>：多执行 $$k$$ 次可微 `SUM` 会令梯度陡增 $$W^k$$ 倍，而误用可微 `AVG` 则导致梯度缩水 $$1/W$$。即便优化器是 AdamW，也会通过五条渠道产生剧烈破坏：（1）触发 `clip_grad_norm_` 后梯度矢量被高频截死、破坏步间真实相对强度并极易令 BF16/FP16 中间张量溢出；（2）缩小时梯度跌落到 $$\epsilon$$ 量级导致自适应步长退化失真，Weight Decay 与有效更新比例严重失衡；（3）若非全步骤恒定发生（如分支漏调）会引发一阶/二阶矩瞬态失配冲出优化谷；（4）如果多目标损失（如 Policy vs KL vs Aux Loss）并非等比例同时多归约，各子目标的正则化权重关系直接崩溃；（5）RL 中序列长度不均时进一步扭曲加权分母。\\
+2.  <strong>A9 解答</strong>：多执行 $$k$$ 次可微 `SUM` 会令梯度陡增 $$W^k$$ 倍，而误用可微 `AVG` 则导致梯度缩水 $$1/W$$。即便优化器是 AdamW，也会通过五条渠道产生剧烈破坏：（1）触发 `clip_grad_norm_` 后梯度矢量被高频截死、破坏步间真实相对强度并极易令 BF16/FP16 中间张量溢出；（2）缩小时梯度跌落到 $$\epsilon$$ 量级导致自适应步长退化失真，Weight Decay 与有效更新比例严重失衡；（3）若非全步骤恒定发生（如分支漏调）会引发一阶/二阶矩瞬态失配冲出优化谷；（4）如果多目标损失（如 Policy vs KL vs Aux Loss）并非等比例同时多归约，各子目标的正则化权重关系直接崩溃；（5）RL 中序列长度不均时进一步扭曲加权分母。
 
       <strong>追问延伸</strong>：如果多 All-Reduce 的只是一个用于 `wandb` 打点的 `.detach()` 后标量变量，模型参数会受影响吗？——模型梯度不会错，但会误导工程师和基于 Loss/KL 的自动监控熔断脚本（如触发错误的 ProRL Reset 或早停）。
 

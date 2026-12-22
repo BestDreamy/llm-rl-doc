@@ -323,6 +323,13 @@ print("5步串联 ProRL(p=0.75) pass@16:", f"{1 - (1 - 0.75**5)**16:.2%}")
 \textbf{Agentic 场景下的多轮探索：状态空间复用与分支搜索}：单轮文本推理的 Test-Time Scaling 只需在 GPU 内存里靠 RadixAttention 共享 Prompt KV Prefix 即可低成本采样 $N=64$ 条路径；但 Agentic 任务的每一步动作都会改变外部文件、数据库或网页 DOM 状态。因此 Agentic 的训练探索与测试期树搜索需要结合\textbf{沙箱快照/写时复制（Copy-on-Write Container / Git Branching）}，才能在关键决策步（Forking Step）展开并行分支探索而互不污染环境。
 \end{agentic}
 
+\begin{tryit}[：全书循序渐进 Capstone 积木组装（第 3 章 $\to$ 项目一 \code{step2}）]
+本章在 \code{projects/algo\_rlvr\_reasoner/step2\_reward\_and\_preference.py} 中装入两大可验证评测核心：\textbf{\code{verifiable\_reward()}}（严格校核 \code{<think>...</think>} 与 \code{\\boxed\{\}} 格式门控，并对注水凑字数词元施加硬扣分阻断长度作弊）与 \textbf{\code{eval\_pass\_at\_k()}}（同步量化 \code{Pass@1} 锐化与 \code{Pass@8} 潜在探索边界）。运行以下指令即可直观检验格式门控与反作弊惩罚：
+\begin{lstlisting}[language=bash]
+python projects/algo_rlvr_reasoner/step2_reward_and_preference.py
+\end{lstlisting}
+\end{tryit}
+
 \begin{summary}
 \begin{enumerate}
   \item Reward 设计须匹配任务可验证性：RLHF 关注 RM 去偏与居中；RLVR 依赖严格沙箱与防正则漏洞；开放复杂任务走向 Rubric 检查表与自评；多轮 Agentic 引入 PBRS（$F = \gamma\Phi(s')-\Phi(s)$）可在不改变最优策略的前提下大幅缓解稀疏奖励。

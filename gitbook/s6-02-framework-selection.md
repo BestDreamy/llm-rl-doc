@@ -50,9 +50,9 @@
 **同行评审文献原文摘录：Sheng et al. (<em>EuroSys</em>, 2025, HybridFlow / VeRL 控制流设计)**
 
 <strong>原文摘录：</strong>
-\begin{quote}\small\itshape
-``Traditional RL frameworks execute the dataflow using a single controller to instruct both intra-node computation and inter-node communication... We propose HybridFlow, which combines single-controller and multi-controller paradigms in a hybrid manner to enable flexible representation and efficient execution of the RLHF dataflow.''
-\end{quote}
+
+> “Traditional RL frameworks execute the dataflow using a single controller to instruct both intra-node computation and inter-node communication... We propose HybridFlow, which combines single-controller and multi-controller paradigms in a hybrid manner to enable flexible representation and efficient execution of the RLHF dataflow.”
+
 <strong>核心中文意译：</strong>理解这篇系统顶会论文后就能瞬间看清选型本质：单一控制端脚本极易改公式却算不动千卡（代表 TRL）；纯多控制器各扫门前雪极快却难灵活编排复杂多角色 RL 图；VeRL/HybridFlow 用单一控制面搭高层逻辑+多控制端跑分片计算，而 slime 与 AReaL 则沿着同一条工程规律向极端 MoE/TITO 与全异步流水更进一步推至极限。
 
 {% endhint %}
@@ -177,6 +177,17 @@ print(f"G=32尾撞击={p_hit*100:.1f}% | 步长膨胀={s_step:.2f}x | Sync={s_tp
 
 {% endhint %}
 
+{% hint style="success" %}
+**动手试试：项目二【Infra 主线 Capstone】合龙验收与第 16 章全栈合体预告（第 15 章）**
+
+至此，由第 9–15 章循序渐进搭建的<strong>独立作品集项目二（`infra_async_engine`）正式完成组装！</strong> 你可以立即一键跑出从 72B 显存、FP8 量化、Paged/Radix KV、8-Rank LPT、Batch Invariance 到 TITO 与有界异步 APRIL 的全栈压测报告；并在下一章（第 16 章）中将项目一与项目二彻底接通联调：
+
+```bash
+python projects/infra_async_engine/run_capstone_infra.py
+```
+
+{% endhint %}
+
 {% hint style="info" %}
 **本章小结**
 
@@ -198,7 +209,7 @@ print(f"G=32尾撞击={p_hit*100:.1f}% | 步长膨胀={s_step:.2f}x | Sync={s_tp
 
 1.  <strong>I16 解答</strong>：选型必须绑定具体约束：（1）<strong>Unsloth</strong> 用于单机 1–2 卡 LoRA/QLoRA 极致省显存冷启动；（2）<strong>TRL</strong> 用于小团队快速手搓新 Loss、教学演示与极低代码耦合原型验证；（3）<strong>VeRL</strong> 作为 8–256 卡最均衡的工业/科研通用底座（3D HybridEngine 共卡高效、算法最全）；（4）<strong>slime</strong> 首选用于<strong>百亿/千亿稀疏 MoE 模型</strong>、<strong>SGLang + Megatron 极限集成</strong>以及<strong>高频多轮 TITO Agentic RL</strong>（凭借 APRIL、CUDA IPC 分桶、DeepEP/R3 与 Radix 粘性路由）；（5）<strong>AReaL</strong> 首选用于<strong>长度方差极为悬殊的超长思维链（$$32\text{k}\sim 64\text{k}$$）全异步流式吞吐压榨</strong>（凭借可中断部分生成 + Decoupled PPO 稳定吃下有界滞后样本）。
 
-2.  <strong>追问 1：16 卡 H100 一个月搞定 32B 多轮终端 Agent RL 怎么选？</strong> \\
+2.  <strong>追问 1：16 卡 H100 一个月搞定 32B 多轮终端 Agent RL 怎么选？</strong>
 
       - <strong>首选推荐 `slime`（Co-located 或 12+4/8+8 分离模式 + SGLang TITO）或 `VeRL`（配 SGLang 后端与多轮扩展）</strong>。16 张 80GB H100 共 1.28 TB 显存跑 32B 全参完全充足，但 1 个月交付周期极紧：<strong>`slime` 的优势在于原生提供了 `custom_generate` 的 TITO ID 流封装和 `sgl-router` 前缀缓存</strong>，能避免团队在 1 个月内踩入 BPE 重分词漂移与多轮重算 OOM 泥潭；而 <strong>`VeRL` 的优势在于文档社区极其庞大、如果团队成员原本只熟悉 FSDP 而完全没摸过 Megatron 环境配置，用 `VeRL + FSDP2 + SGLang` 能最快在头 3 天就跑通首条 Curve</strong>！不建议选用 Unsloth（多机全参太弱）、TRL（多轮工具与长序列异步沙盒极慢）或盲目切全异步 AReaL（首月调通异步 Staleness 收敛性不如先把近 On-Policy 基准确立下来稳妥）。
 

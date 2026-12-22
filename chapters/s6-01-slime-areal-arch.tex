@@ -217,6 +217,13 @@ print(f"Balanced max={max(bal_bins)} min={min(bal_bins)} -> barrier_idle={(max(b
 \end{itemize}
 \end{experiment}
 
+\begin{tryit}[：全书循序渐进 Capstone 积木组装（第 14 章 $\to$ 项目二 \code{stage4} 完备）]
+本章在 \code{projects/infra\_async\_engine/stage4\_async\_tito\_scheduler.py} 中装配工业 Agentic 基础设施的两把核心卡尺：\textbf{\code{MiniBPETokenizer}}（精确还原字符串拼接重编码如何把旧 \code{[10]} 合并错位成 \code{[99, 31]} 并撕裂 \code{rollout\_logprobs}）与 \textbf{TITO 整数 ID 直拼保护}（锁定 \code{[10, 11, 31]} 与 \code{loss\_mask=0}）。立即运行第 4 站完整异步调度与 TITO 压测：
+\begin{lstlisting}[language=bash]
+python projects/infra_async_engine/stage4_async_tito_scheduler.py
+\end{lstlisting}
+\end{tryit}
+
 \begin{summary}
 \begin{itemize}
   \item I13：\textbf{AReaL} 认为 RL 最大瓶颈在\textbf{同步阻塞栅栏与极端时间长尾}，于是选择“100\% 流式异步 + Interruptible Partial Rollout + Decoupled PPO”从系统调度和算法双重彻底打破同步障碍；\textbf{slime} 认为瓶颈在\textbf{推理引擎前沿吞吐、长前缀复用、APRIL 近同策略保鲜以及 Megatron MoE 权重高速协同}，于是构建“SGLang + \code{sgl-router} + Data Buffer + Megatron CUDA IPC”的垂直工业闭环。

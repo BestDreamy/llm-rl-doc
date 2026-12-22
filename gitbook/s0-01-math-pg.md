@@ -381,6 +381,13 @@ print("有 Baseline (均值, 标准差):", grad_var(True))  # 均值期望理论
 
 {% endhint %}
 
+{% hint style="success" %}
+**动手试试：全书循序渐进 Capstone 积木组装（第 2 章 $$\to$$ 项目一 `step1` & `step3`）**
+
+本章解锁 `projects/algo_rlvr_reasoner/step1_policy_model.py` 中的解析梯度反传函数 `accumulate_policy_grad()`、Critic 价值头 `accumulate_value_grad()` 与 Schulman 估计器 `kl_k1_k2_k3()`，并注入 `step3_pg_ppo_grpo.py` 中的 `reinforce` 与 `reinforce_base` 两种无偏策略梯度模式。阅读源码中“只加减状态基线不改期望却将方差压降数十倍”的逐样本梯度统计逻辑，为第 5 章升级 PPO/GRPO 铺平数学引擎。
+
+{% endhint %}
+
 {% hint style="info" %}
 **本章小结**
 

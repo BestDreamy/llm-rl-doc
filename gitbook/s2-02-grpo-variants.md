@@ -323,6 +323,13 @@ $$
 
 {% endhint %}
 
+{% hint style="success" %}
+**动手试试：全书循序渐进 Capstone 积木组装（第 6 章 $$\to$$ 项目一 `step3` 完备）**
+
+本章补全 `projects/algo_rlvr_reasoner/step3_pg_ppo_grpo.py` 里的全部后 GRPO 变体分支：<strong>`dr_grpo`</strong>（去掉 `/std` 难度偏置）、<strong>`dapo`</strong>（`eps_high=0.28` Clip-Higher + Dynamic Sampling 踢出零方差组）、<strong>`cispo`</strong>（Stop-Gradient 权重裁剪不抹零梯度）以及 <strong>`gspo`</strong>（序列几何平均比率 $$s_i(\theta)$$）。继续运行 `python projects/algo_rlvr_reasoner/step3_pg_ppo_grpo.py` 即可横向比较各算法的梯度方差与收敛表现。
+
+{% endhint %}
+
 {% hint style="info" %}
 **本章小结**
 

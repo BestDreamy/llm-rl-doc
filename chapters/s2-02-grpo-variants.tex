@@ -343,6 +343,10 @@ def unified_rl_loss(new_logp, old_logp, adv, mask, variant="grpo"):
 \textbf{Agentic RL 中后 GRPO 算法与解耦信任域的真实收益}：多轮 Agent 轨迹由于外部沙箱执行耗时极长，是天然需要\textbf{异步 + Partial Rollout} 的主战场，因此 \textbf{AReaL 的 Decoupled PPO 锚点}几乎是做高并发 Agentic RL 的刚需；同时，Agent 工具交互常包含大量冗余观测回传后的少数关键决策分叉，\textbf{CISPO / SAPO} 能避免整条耗资巨大的沙箱长轨迹因局部小抖动被 GSPO 整条丢弃或被标准 PPO 抹去关键动作梯度。
 \end{agentic}
 
+\begin{tryit}[：全书循序渐进 Capstone 积木组装（第 6 章 $\to$ 项目一 \code{step3} 完备）]
+本章补全 \code{projects/algo\_rlvr\_reasoner/step3\_pg\_ppo\_grpo.py} 里的全部后 GRPO 变体分支：\textbf{\code{dr\_grpo}}（去掉 \code{/std} 难度偏置）、\textbf{\code{dapo}}（\code{eps\_high=0.28} Clip-Higher + Dynamic Sampling 踢出零方差组）、\textbf{\code{cispo}}（Stop-Gradient 权重裁剪不抹零梯度）以及 \textbf{\code{gspo}}（序列几何平均比率 $s_i(\theta)$）。继续运行 \code{python projects/algo\_rlvr\_reasoner/step3\_pg\_ppo\_grpo.py} 即可横向比较各算法的梯度方差与收敛表现。
+\end{tryit}
+
 \begin{summary}
 \begin{enumerate}
   \item Dr.GRPO 与 DAPO 修复了 GRPO 的长度/难度偏差并引入 Clip-Higher 与 Dynamic Sampling 释放探索，但后者在收敛后期存在过采样损耗。

@@ -204,6 +204,13 @@ print(f"Sequential={seq_sum:.4f} | Split-K=8={splitk_sum:.4f} | atomicAdd unique
 \end{itemize}
 \end{experiment}
 
+\begin{tryit}[：全书循序渐进 Capstone 积木组装（第 12 章 $\to$ 项目二 \code{stage3} 完备）]
+本章在 \code{projects/infra\_async\_engine/stage3\_parallel\_determinism.py} 完成 \textbf{Tensor-Core BF16 硬件浮点行为模拟器}与 \textbf{\code{batch\_invariant\_reduce()}} 固定平衡二叉树核：亲眼见证 \code{Split-K=1 (256.0)} 与 \code{Split-K=8 (227.0)} 的位级漂移、\code{atomicAdd} 在 20 次并发下吐出 11 个随机结果，以及固定二叉树在跨批大小下达成 \code{diff=0.0} 的确定性证明：
+\begin{lstlisting}[language=bash]
+python projects/infra_async_engine/stage3_parallel_determinism.py
+\end{lstlisting}
+\end{tryit}
+
 \begin{summary}
 \begin{itemize}
   \item I12 全面拆解：开启确定性模式需同步配置 PyTorch \code{use\_deterministic\_algorithms} + \code{CUBLAS\_WORKSPACE\_CONFIG} + NCCL 确定通信 + 推理侧 Batch-Invariant 内核。

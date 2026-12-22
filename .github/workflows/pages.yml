@@ -3,7 +3,11 @@ name: GitBook Pages
 on:
   push:
     branches: [main]
-    paths: ['gitbook/**', 'scripts/mdbook_prep.py', '.github/workflows/pages.yml']
+    paths:
+      - 'gitbook/**'
+      - 'projects/**'
+      - 'scripts/mdbook_prep.py'
+      - '.github/workflows/pages.yml'
   workflow_dispatch:
 
 permissions:
@@ -16,18 +20,28 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  deploy:
+  build-web:
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
       - run: python3 scripts/mdbook_prep.py gitbook site
       - run: curl -sSL https://github.com/rust-lang/mdBook/releases/download/v0.4.40/mdbook-v0.4.40-x86_64-unknown-linux-gnu.tar.gz | tar xz
       - run: ./mdbook build site
+      - uses: actions/upload-artifact@v4
+        with:
+          name: llm-rl-web-site
+          path: site/book
+          retention-days: 30
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site/book
+
+  deploy:
+    needs: build-web
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
       - id: deployment
-        uses: deploy-pages@v4
+        uses: actions/deploy-pages@v4

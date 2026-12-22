@@ -358,6 +358,10 @@ optimizer.step(); optimizer.zero_grad()
 \end{itemize}
 \end{experiment}
 
+\begin{tryit}[：全书循序渐进 Capstone 积木组装（第 11 章 $\to$ 项目二 \code{stage3}）]
+本章点亮 \code{projects/infra\_async\_engine/stage3\_parallel\_determinism.py} 的前半段核心逻辑：用 \textbf{8-Rank LPT 启发式均衡打包}将分布式反向障碍空转率从 \code{41.9\%} 压降至 \code{1.7\%}，并用可微分 \code{Multi-All-Reduce (+SUM / +AVG)} 故障注入函数定量验证梯度缩放错配如何令全局梯度裁剪失效。可立即执行或待第 12 章补完固定二叉树核后一并运行。
+\end{tryit}
+
 \begin{summary}
 \begin{itemize}
   \item I7：多机多卡 RL 反向依赖 \textbf{Sequence Packing（变长紧凑无填充）+ Token Loss Mask + Chunked CE（防大词表显存炸裂）}，并在 TP/CP/EP/PP/FSDP 五维网络拓扑上按最后 Micro-step 触发高精度梯度聚合。

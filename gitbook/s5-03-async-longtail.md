@@ -80,9 +80,9 @@
 **同行评审文献原文摘录：Espeholt et al. (<em>ICML</em>, 2018, IMPALA 异步 Actor-Learner 先驱)**
 
 <strong>原文摘录：</strong>
-\begin{quote}\small\itshape
-``Unlike the popular A3C-based agents, in which workers communicate gradients with respect to the parameters of the policy to a central parameter server, IMPALA actors communicate trajectories of experience (sequences of states, actions, and rewards) to a centralised learner... We achieve stable learning at high throughput by combining decoupled acting and learning with a novel off-policy correction method called V-trace.''
-\end{quote}
+
+> “Unlike the popular A3C-based agents, in which workers communicate gradients with respect to the parameters of the policy to a central parameter server, IMPALA actors communicate trajectories of experience (sequences of states, actions, and rewards) to a centralised learner... We achieve stable learning at high throughput by combining decoupled acting and learning with a novel off-policy correction method called V-trace.”
+
 <strong>核心中文意译：</strong>现代大模型异步 RL（如 AReaL、slime、OpenRLHF Async）的工程总纲早在 ICML 2018 的 IMPALA 中即已奠基：不再由采样器跨网回传昂贵梯度，而是彻底拆成“Actor 只管满速吐出轨迹放入队列 $$\to$$ Learner 专注从队列消费轨迹做离线纠偏更新”的两端生产者—消费者流水线。
 
 {% endhint %}
@@ -158,9 +158,9 @@ $$
 **同行评审文献原文摘录：Fu et al. (<em>NeurIPS</em>, 2025, AReaL 全异步系统)**
 
 <strong>原文摘录：</strong>
-\begin{quote}\small\itshape
-``We present AReaL, a fully asynchronous RL system that completely decouples generation from training... balances the workload of rollout and training workers to control data staleness, and adopts a staleness-aware PPO variant to better handle outdated training samples.''
-\end{quote}
+
+> “We present AReaL, a fully asynchronous RL system that completely decouples generation from training... balances the workload of rollout and training workers to control data staleness, and adopts a staleness-aware PPO variant to better handle outdated training samples.”
+
 <strong>核心中文意译：</strong>全异步绝非把 Rollout 和 Trainer 各自撒手狂奔就完事，AReaL 论文用一句话道破稳态天机：系统侧通过动态配比与排队限流把样本滞后锁在安全带内，算法侧再配以陈旧度感知（Decoupled）PPO 兜底消化可控的策略微差。
 
 {% endhint %}
@@ -255,6 +255,13 @@ for name, bound in [("Unbounded Async FIFO", None), ("Bounded Backpressure (cap=
 
 {% endhint %}
 
+{% hint style="success" %}
+**动手试试：全书循序渐进 Capstone 积木组装（第 13 章 $$\to$$ 项目二 `stage4`）**
+
+本章在 `projects/infra_async_engine/stage4_async_tito_scheduler.py` 构建 <strong>`simulate_rollout_engines()`</strong> 离散事件队列引擎：实测无界 FIFO 队列在生产速率超标时如何在 200 步内演变成 `mean_tau=28.35` 步的陈旧度雪崩，而 <strong>有界背压队列 + APRIL 过采样主动中止</strong> 如何将平均陈旧度摁死在 `mean_tau=2.95` 步并稳定夺回 `2.20x` 有效训练吞吐加速！
+
+{% endhint %}
+
 {% hint style="info" %}
 **本章小结**
 
@@ -280,17 +287,17 @@ for name, bound in [("Unbounded Async FIFO", None), ("Bounded Backpressure (cap=
 
 ## 参考答案、Agentic 对比与追问延伸
 
-1.  <strong>I4 解答</strong>：长尾源于长 CoT 长度重尾分布、GRPO 同组 $$G$$ 条取 Max 导致的木桶放大效应，以及 Agentic 外部工具卡顿。解决方案按层次分为：过采样加主动中止长尾（APRIL）、跨权重版本可中断接力（Interruptible Partial Rollout）、全面异步解耦、DAPO 软长度塑造、MTP 投机加速以及最长优先队列排序。\\
+1.  <strong>I4 解答</strong>：长尾源于长 CoT 长度重尾分布、GRPO 同组 $$G$$ 条取 Max 导致的木桶放大效应，以及 Agentic 外部工具卡顿。解决方案按层次分为：过采样加主动中止长尾（APRIL）、跨权重版本可中断接力（Interruptible Partial Rollout）、全面异步解耦、DAPO 软长度塑造、MTP 投机加速以及最长优先队列排序。
 
       <strong>Agentic 差异</strong>：Agent 长尾除了算力解码，很大一块源于容器/网络 I/O 阻塞；除了推理侧 APRIL，必须额外配置沙盒级别独立超时熔断、并发沙盒池复用以及工具调用空置期间的 KV Swap/卸载。
 
 2.  <strong>I8 解答</strong>：代表框架有 <strong>AReaL</strong>（纯异步流式 + Partial Rollout + Decoupled PPO）、<strong>slime</strong>（SGLang 驱动混合同步/异步与 APRIL）、<strong>VeRL Async / One-Step-Off</strong>、<strong>OpenRLHF Async</strong> 与 <strong>PipelineRL</strong>。它们集中消除了：（1）Rollout 与 Trainer 互相空等的气泡；（2）单条慢序列锁死全局 Batch 与 KV 显存池的木桶瓶颈；（3）迫使高算力卡与大显存卡同构捆绑的成本浪费。
 
-3.  <strong>I9 解答</strong>：核心答案是<strong>存在两大派别，主流系统选择“不保存旧 KV，重算 Re-prefill”</strong>：\\
+3.  <strong>I9 解答</strong>：核心答案是<strong>存在两大派别，主流系统选择“不保存旧 KV，重算 Re-prefill”</strong>：
 
-      - <strong>AReaL 与 slime（APRIL）</strong>：<strong>不保存旧策略 KV Cache</strong>！权重升级中断或 Abort 时直接销毁旧 KV 释放 HBM，只在数据队列保存已生成 Prefix Token IDs 与当初采样的 `logp_behav`；下一轮换用新权重快速 Re-prefill 算完 KV 再继续往后解。原因在于彻底防止跨版本旧 K/V 向量与新层参数 Q/投影拼接导致隐状态空间紊乱，且并行 Prefill 本身算力高极快、同时避免老请求死占显存。\\
+      - <strong>AReaL 与 slime（APRIL）</strong>：<strong>不保存旧策略 KV Cache</strong>！权重升级中断或 Abort 时直接销毁旧 KV 释放 HBM，只在数据队列保存已生成 Prefix Token IDs 与当初采样的 `logp_behav`；下一轮换用新权重快速 Re-prefill 算完 KV 再继续往后解。原因在于彻底防止跨版本旧 K/V 向量与新层参数 Q/投影拼接导致隐状态空间紊乱，且并行 Prefill 本身算力高极快、同时避免老请求死占显存。
 
-      - <strong>PipelineRL 等极速流派</strong>：<strong>保留旧 KV Cache 不重算</strong>，直接 In-Flight 原地刷新模型权重接续生成，用微幅陈旧表征误差换取消除重算时间与零停顿吞吐收益。\\
+      - <strong>PipelineRL 等极速流派</strong>：<strong>保留旧 KV Cache 不重算</strong>，直接 In-Flight 原地刷新模型权重接续生成，用微幅陈旧表征误差换取消除重算时间与零停顿吞吐收益。
 
       <strong>Agentic 差异</strong>：多轮 Agentic 交互长度常高达 30k+，如果发生高频中断丢弃重算，Re-prefill 的平方开销也会开始变痛；因此在重度 Agentic 部分生成里，通常通过增大单轮生成权重刷新间隔或借助 SGLang HiCache 保留同版本区间热分支，仅在跨越权重版本后才做增量重算。
 

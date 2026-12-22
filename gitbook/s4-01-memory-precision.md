@@ -61,14 +61,15 @@
 **同行评审文献原文摘录：Micikevicius et al. (<em>ICLR</em>, 2018), Rajbhandari et al. (<em>SC</em>, 2020) & Ren et al. (<em>USENIX ATC</em>, 2021)**
 
 <strong>原文摘录 1（ICLR 2018，混合精度 FP32 主权重必要性）：</strong>
-\begin{quote}\small\itshape
-``In order to match the accuracy of the FP32 networks, an FP32 master copy of weights is maintained and updated with the weight gradient during the optimizer step... updating FP16 weights results in 80% relative accuracy loss.''
-\end{quote}
+
+> “In order to match the accuracy of the FP32 networks, an FP32 master copy of weights is maintained and updated with the weight gradient during the optimizer step... updating FP16 weights results in 80% relative accuracy loss.”
+
 <strong>原文摘录 2（SC 2020，ZeRO $$16\Psi$$ 静态显存定式与 ATC 2021 ZeRO-Offload 卸载范式）：</strong>
-\begin{quote}\small\itshape
-``Mixed precision training of a model with $$\Psi$$ parameters using Adam requires enough memory to hold an fp16 copy of the parameters and the gradients... In total, this results in $$2\Psi + 2\Psi + K\Psi = 16\Psi$$ bytes of memory requirement.'' \\
-``ZeRO-Offload changes the large model training landscape by making large model training accessible to nearly everyone. It can train models with over 13 billion parameters on a single GPU, a 10x increase in size... by offloading data and compute to CPU.''
-\end{quote}
+
+> “Mixed precision training of a model with $$\Psi$$ parameters using Adam requires enough memory to hold an fp16 copy of the parameters and the gradients... In total, this results in $$2\Psi + 2\Psi + K\Psi = 16\Psi$$ bytes of memory requirement.”
+>
+> “ZeRO-Offload changes the large model training landscape by making large model training accessible to nearly everyone. It can train models with over 13 billion parameters on a single GPU, a 10x increase in size... by offloading data and compute to CPU.”
+
 <strong>核心中文意译：</strong>三篇经系统与机器学习顶会同行评审的基石工作先后确立了现代大模型训练的物理底座：不留 FP32 主权重拷贝直接在低精度上更新会导致多达 $$80\%$$ 的相对精度崩塌；标准混合精度 Adam 需要 $$2\Psi+2\Psi+12\Psi=16\Psi$$ 字节；而将暂不参算的优化器数据与更新迁往 CPU 内存，即可将单卡可训规模骤然拓宽 $$10\times$$。
 
 {% endhint %}
@@ -178,13 +179,13 @@ CPU Offload 并非免费的午餐，它的物理上限卡在 <strong>PCIe 双向
 **同行评审文献原文摘录：Dettmers et al. (<em>NeurIPS</em>, 2022) & Xiao et al. (<em>ICML</em>, 2023)**
 
 <strong>原文摘录 1（NeurIPS 2022，LLM.int8() 离群值爆发尺度定律）：</strong>
-\begin{quote}\small\itshape
-``...mixed-precision decomposition scheme, which isolates the outlier feature dimensions into a 16-bit matrix multiplication while still more than 99.9% of values are multiplied in 8-bit... once systematic outliers occur at a scale of 6.7B parameters, regular quantization methods fail, while LLM.int8() maintains 16-bit accuracy.''
-\end{quote}
+
+> “...mixed-precision decomposition scheme, which isolates the outlier feature dimensions into a 16-bit matrix multiplication while still more than 99.9% of values are multiplied in 8-bit... once systematic outliers occur at a scale of 6.7B parameters, regular quantization methods fail, while LLM.int8() maintains 16-bit accuracy.”
+
 <strong>原文摘录 2（ICML 2023，SmoothQuant 离线平滑校准动机）：</strong>
-\begin{quote}\small\itshape
-``The scale of outliers in activations is $$\sim$$100$$\times$$ larger than most activation values... SmoothQuant smooths the activation outliers by offline migrating the quantization difficulty from activations to weights with a mathematically equivalent transformation.''
-\end{quote}
+
+> “The scale of outliers in activations is $$\sim$$100$$\times$$ larger than most activation values... SmoothQuant smooths the activation outliers by offline migrating the quantization difficulty from activations to weights with a mathematically equivalent transformation.”
+
 <strong>核心中文意译：</strong>一旦语言模型参数跨过 $$6.7\text{B}$$ 门槛，少量激活特征通道会系统性浮现高达正常信号 $$\sim 100\times$$ 的尖峰离群值（Outlier），令传统均匀整数量化（INT8）全面瘫痪；要么借助混精度拆解或离线校准集迁移难度（难以适应 RL 权重步步刷新），要么转向拥有指数浮点的分块 `FP8` 在线量化彻底化解动态范围瓶颈。
 
 {% endhint %}
@@ -303,6 +304,17 @@ print(f"FP8  zeros={sum(q==0 for q in q_fp8[:-1])}/7, rel_err={err_fp8*100:.2f}%
 
 {% endhint %}
 
+{% hint style="success" %}
+**动手试试：全书循序渐进 Capstone 积木组装（第 9 章 $$\to$$ 项目二 `stage1`）**
+
+从本章起开启 <strong>项目二（Infra 主线 Capstone：`infra_async_engine`，对应第 9–15 章）</strong>！在 `projects/infra_async_engine/stage1_precision_memory.py` 中组装四大底层资源引擎积木：72B GRPO 静态显存规划器（`1440 GB -> 288 GB`）、`fp32_to_bf16` 冻死与 FP32 主权重对照、`INT8` vs `FP8 E4M3` 离群误差（`84.0% -> 3.23%`）以及 `Chunked CE`（`32x` 显存降幅且数学零误差）。立即运行第 1 站基准压测：
+
+```bash
+python projects/infra_async_engine/stage1_precision_memory.py
+```
+
+{% endhint %}
+
 {% hint style="info" %}
 **本章小结**
 
@@ -322,11 +334,11 @@ print(f"FP8  zeros={sum(q==0 for q in q_fp8[:-1])}/7, rel_err={err_fp8*100:.2f}%
 
 ## 参考答案、Agentic 对比与追问延伸
 
-1.  <strong>I1 解答</strong>：不考虑 Offload 时，按系统工程复用度不同分为三档：（1）朴素独立显存部署且保留 KL 时为 <strong>3 个模型</strong>（Actor $$16\Psi$$ + Reference $$2\Psi$$ + Rollout $$2\Psi$$ = $$20\Psi$$）；（2）现代共卡共享权重指针（VeRL/SGLang sleep-wake）且保留 KL 为 <strong>2 份权重 + 1 份训练状态（$$18\Psi$$）</strong>；（3）采用 DAPO/GSPO 去掉 KL 且共享显存（或训推分离的纯训练节点）时物理显存只有 <strong>1 个模型（Actor $$16\Psi$$）</strong>，全面超越 PPO 的 $$36\Psi+$$。启用 CPU Offload 后，可将 Actor 的 FP32 优化器状态与主权重（$$12\Psi\sim 14\Psi$$）及 Reference 权重（$$2\Psi$$）全部卸到主机内存，仅保留活跃计算所需的 BF16 参数（$$2\Psi$$，FSDP 分片下甚至只有单层切片），<strong>节省高达 $$75\%\sim 90\%$$ 的静态模型显存</strong>；代价则是受限于 PCIe 带宽带来的参数/优化器回传延迟以及 CPU 端 Adam 计算瓶颈。\\
+1.  <strong>I1 解答</strong>：不考虑 Offload 时，按系统工程复用度不同分为三档：（1）朴素独立显存部署且保留 KL 时为 <strong>3 个模型</strong>（Actor $$16\Psi$$ + Reference $$2\Psi$$ + Rollout $$2\Psi$$ = $$20\Psi$$）；（2）现代共卡共享权重指针（VeRL/SGLang sleep-wake）且保留 KL 为 <strong>2 份权重 + 1 份训练状态（$$18\Psi$$）</strong>；（3）采用 DAPO/GSPO 去掉 KL 且共享显存（或训推分离的纯训练节点）时物理显存只有 <strong>1 个模型（Actor $$16\Psi$$）</strong>，全面超越 PPO 的 $$36\Psi+$$。启用 CPU Offload 后，可将 Actor 的 FP32 优化器状态与主权重（$$12\Psi\sim 14\Psi$$）及 Reference 权重（$$2\Psi$$）全部卸到主机内存，仅保留活跃计算所需的 BF16 参数（$$2\Psi$$，FSDP 分片下甚至只有单层切片），<strong>节省高达 $$75\%\sim 90\%$$ 的静态模型显存</strong>；代价则是受限于 PCIe 带宽带来的参数/优化器回传延迟以及 CPU 端 Adam 计算瓶颈。
 
       <strong>Agentic 差异</strong>：多轮长序列 Agentic RL 中 KV Cache 与长上下文中间激活往往超越模型静态权重本身，因此 Agentic Offload 不仅卸载优化器，更核心的是利用 <strong>HiCache 等框架做长尾休眠轮次的 KV Cache Offload</strong> 与训练期 Activation Offload。
 
-2.  <strong>I3 解答</strong>：INT8 属于均匀定点数，抗 Channel Outlier 能力差且 W8A8 高度依赖 SmoothQuant 等离线校准；FP8（前向与权重用 E4M3 保障分辨率，反向梯度用 E5M2 保障极端跨尺度范围）提供指数级非均匀动态范围，在细粒度 $$1\times 128$$ / $$128\times 128$$ 分块缩放下几乎无损，且天生支持权重刚一更新即在线零校准动态量化。实战上，<strong>训练用 BF16（通用首选）或 H100+/B200 细粒度 FP8（MoE Router、Norm 与 Loss LogSoftmax 严格锁定 FP32）；Rollout 推理首选在线块级 FP8（如无 FP8 Tensor Core 可退用 W8A16）</strong>，严禁因为推算降精度而直接将 Loss 计算层转为低精度。\\
+2.  <strong>I3 解答</strong>：INT8 属于均匀定点数，抗 Channel Outlier 能力差且 W8A8 高度依赖 SmoothQuant 等离线校准；FP8（前向与权重用 E4M3 保障分辨率，反向梯度用 E5M2 保障极端跨尺度范围）提供指数级非均匀动态范围，在细粒度 $$1\times 128$$ / $$128\times 128$$ 分块缩放下几乎无损，且天生支持权重刚一更新即在线零校准动态量化。实战上，<strong>训练用 BF16（通用首选）或 H100+/B200 细粒度 FP8（MoE Router、Norm 与 Loss LogSoftmax 严格锁定 FP32）；Rollout 推理首选在线块级 FP8（如无 FP8 Tensor Core 可退用 W8A16）</strong>，严禁因为推算降精度而直接将 Loss 计算层转为低精度。
 
       <strong>Agentic 差异</strong>：多轮长序列下量化误差会随上下文跨轮不断累乘偏离，且大量 tool schema JSON 格式 token 对尾数精度极为敏感，因此 Agentic 场景尤其推荐保留 FP32 Router 并慎用激进 W4A16 权重量化。
 

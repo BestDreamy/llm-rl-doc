@@ -309,6 +309,17 @@ print("5步串联 ProRL(p=0.75) pass@16:", f"{1 - (1 - 0.75**5)**16:.2%}")
 
 {% endhint %}
 
+{% hint style="success" %}
+**动手试试：全书循序渐进 Capstone 积木组装（第 3 章 $$\to$$ 项目一 `step2`）**
+
+本章在 `projects/algo_rlvr_reasoner/step2_reward_and_preference.py` 中装入两大可验证评测核心：<strong>`verifiable_reward()`</strong>（严格校核 `<think>...</think>` 与 `\\boxed{}` 格式门控，并对注水凑字数词元施加硬扣分阻断长度作弊）与 <strong>`eval_pass_at_k()`</strong>（同步量化 `Pass@1` 锐化与 `Pass@8` 潜在探索边界）。运行以下指令即可直观检验格式门控与反作弊惩罚：
+
+```bash
+python projects/algo_rlvr_reasoner/step2_reward_and_preference.py
+```
+
+{% endhint %}
+
 {% hint style="info" %}
 **本章小结**
 

@@ -48,13 +48,13 @@
 **同行评审文献原文摘录：Sheng et al. (<em>EuroSys</em>, 2025, HybridFlow) & Fu et al. (<em>NeurIPS</em>, 2025, AReaL)**
 
 <strong>原文摘录 1（EuroSys 2025，混合控制器范式）：</strong>
-\begin{quote}\small\itshape
-``Traditional RL frameworks execute the dataflow using a single controller to instruct both intra-node computation and inter-node communication... We propose HybridFlow, which combines single-controller and multi-controller paradigms in a hybrid manner to enable flexible representation and efficient execution of the RLHF dataflow.''
-\end{quote}
+
+> “Traditional RL frameworks execute the dataflow using a single controller to instruct both intra-node computation and inter-node communication... We propose HybridFlow, which combines single-controller and multi-controller paradigms in a hybrid manner to enable flexible representation and efficient execution of the RLHF dataflow.”
+
 <strong>原文摘录 2（NeurIPS 2025，AReaL 全异步解耦与 Chen 氏陈旧度控制）：</strong>
-\begin{quote}\small\itshape
-``We present AReaL, a fully asynchronous RL system that completely decouples generation from training... balances the workload of rollout and training workers to control data staleness, and adopts a staleness-aware PPO variant to better handle outdated training samples.''
-\end{quote}
+
+> “We present AReaL, a fully asynchronous RL system that completely decouples generation from training... balances the workload of rollout and training workers to control data staleness, and adopts a staleness-aware PPO variant to better handle outdated training samples.”
+
 <strong>核心中文意译：</strong>现代开源 RL 系统沿着控制流进化出清晰脉络：HybridFlow（VeRL）以单/多控制器混合打破旧单控瓶颈，slime 围绕 Ray 控制面把 SGLang 与 Megatron 工业算子焊成毫秒级分桶闭环，而 AReaL 进一步拆掉同步时间栅栏以流水双池把长尾消除到底。
 
 {% endhint %}
@@ -205,6 +205,17 @@ print(f"Balanced max={max(bal_bins)} min={min(bal_bins)} -> barrier_idle={(max(b
 
 {% endhint %}
 
+{% hint style="success" %}
+**动手试试：全书循序渐进 Capstone 积木组装（第 14 章 $$\to$$ 项目二 `stage4` 完备）**
+
+本章在 `projects/infra_async_engine/stage4_async_tito_scheduler.py` 中装配工业 Agentic 基础设施的两把核心卡尺：<strong>`MiniBPETokenizer`</strong>（精确还原字符串拼接重编码如何把旧 `[10]` 合并错位成 `[99, 31]` 并撕裂 `rollout_logprobs`）与 <strong>TITO 整数 ID 直拼保护</strong>（锁定 `[10, 11, 31]` 与 `loss_mask=0`）。立即运行第 4 站完整异步调度与 TITO 压测：
+
+```bash
+python projects/infra_async_engine/stage4_async_tito_scheduler.py
+```
+
+{% endhint %}
+
 {% hint style="info" %}
 **本章小结**
 
@@ -224,17 +235,17 @@ print(f"Balanced max={max(bal_bins)} min={min(bal_bins)} -> barrier_idle={(max(b
 
 ## 参考答案、Agentic 对比与追问延伸
 
-1.  <strong>I13 解答</strong>：\\
+1.  <strong>I13 解答</strong>：
 
-      - <strong>AReaL 视角</strong>：把 RL 视为被“同步批处理栅栏”与“长尾木桶效应”锁死的异步流式生产者—消费者问题。为了彻底消滅任何一方停顿空转，它不仅打造了全异步无等待架构和可中断 Partial Rollout，还进一步用 <strong>Decoupled PPO</strong> 从数学公式层面允许训练端安全吃下陈旧度较高的离线滞后轨迹。\\
+      - <strong>AReaL 视角</strong>：把 RL 视为被“同步批处理栅栏”与“长尾木桶效应”锁死的异步流式生产者—消费者问题。为了彻底消滅任何一方停顿空转，它不仅打造了全异步无等待架构和可中断 Partial Rollout，还进一步用 <strong>Decoupled PPO</strong> 从数学公式层面允许训练端安全吃下陈旧度较高的离线滞后轨迹。
 
       - <strong>slime 视角</strong>：聚焦如何围绕 <strong>SGLang</strong> 与 <strong>Megatron-LM</strong> 榨出最高工业极限吞吐与千亿 MoE 稳定性——以 `sgl-router` Radix 复用解决前缀冗余，以 <strong>APRIL</strong> 过采样截断解决长尾同时维持近 On-Policy 鲜度（减小极端 Staleness），以<strong>扁平化 Tensor Bucket CUDA IPC</strong> 扫清跨 5D 并行权重热更新瓶颈，并与 Megatron DeepEP/FP8/R3 严密对齐。
 
-2.  <strong>I15 解答</strong>：\\
+2.  <strong>I15 解答</strong>：
 
-      - <strong>数据流</strong>：Prompt 经 `Rollout Manager` 调 SGLang（通过 `sgl-router`、支持 APRIL 中止及自定义 TITO 生成）采出轨迹和真实 `rollout_logprobs` $$\to$$ Verifier 打分并打上 $$0/1$$ `loss_mask` 写入中央 `Data Buffer` $$\to$$ 过滤并算好优势 $$\hat{A}_i$$ 后经 Karmarkar-Karp 均衡打包发入 Megatron Actor $$\to$$ 反向更新权重并打成连续大张量桶经 CUDA IPC/NCCL 秒级推回 SGLang。\\
+      - <strong>数据流</strong>：Prompt 经 `Rollout Manager` 调 SGLang（通过 `sgl-router`、支持 APRIL 中止及自定义 TITO 生成）采出轨迹和真实 `rollout_logprobs` $$\to$$ Verifier 打分并打上 $$0/1$$ `loss_mask` 写入中央 `Data Buffer` $$\to$$ 过滤并算好优势 $$\hat{A}_i$$ 后经 Karmarkar-Karp 均衡打包发入 Megatron Actor $$\to$$ 反向更新权重并打成连续大张量桶经 CUDA IPC/NCCL 秒级推回 SGLang。
 
-      - <strong>Megatron 结合</strong>：原生接入 TP/PP/CP/EP/DP 5D 并行与 Sequence Packing，直接打通 DeepEP 与 MoE 路由回放，并克服多维切片向推理异构拓扑转换的高效 Bucketing 同步瓶颈。\\
+      - <strong>Megatron 结合</strong>：原生接入 TP/PP/CP/EP/DP 5D 并行与 Sequence Packing，直接打通 DeepEP 与 MoE 路由回放，并克服多维切片向推理异构拓扑转换的高效 Bucketing 同步瓶颈。
 
       - <strong>Loss 计算</strong>：在有效生成位掩码 $$m_t=1$$ 下通过分块 FP32 `VocabParallelCrossEntropy` 算精准 $$\log\pi_\theta$$，联合缓冲的 `rollout_logprobs` 计算 TIS/IcePop 修正项与 GRPO/GSPO/DAPO 损失，严格按全局跨 DP 有效 token/样本总量归一化。
 

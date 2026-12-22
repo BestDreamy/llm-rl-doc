@@ -91,13 +91,13 @@ $$
 **同行评审文献原文摘录：Goldberg (<em>ACM Computing Surveys</em>, 1991) & He / Thinking Machines Lab (2025)**
 
 <strong>原文摘录 1（ACM Computing Surveys 1991，IEEE 754 有限二进制表示铁律）：</strong>
-\begin{quote}\small\itshape
-``IEEE 754 is a binary standard that requires $$\beta = 2$$, $$p = 24$$ for single precision and $$p = 53$$ for double precision... If $$\beta = 2$$ and $$p = 24$$, then the decimal number $$0.1$$ cannot be represented exactly...''
-\end{quote}
+
+> “IEEE 754 is a binary standard that requires $$\beta = 2$$, $$p = 24$$ for single precision and $$p = 53$$ for double precision... If $$\beta = 2$$ and $$p = 24$$, then the decimal number $$0.1$$ cannot be represented exactly...”
+
 <strong>原文摘录 2（Thinking Machines Lab 2025，批不变性的归约核心）：</strong>
-\begin{quote}\small\itshape
-``The requirement for batch invariance is that the reduction order for each element must be fixed regardless of the batch-size of the kernel... Thus, we only need to worry about the 3 operations that involve reductions—RMSNorm, matrix multiplication, and attention.''
-\end{quote}
+
+> “The requirement for batch invariance is that the reduction order for each element must be fixed regardless of the batch-size of the kernel... Thus, we only need to worry about the 3 operations that involve reductions—RMSNorm, matrix multiplication, and attention.”
+
 <strong>核心中文意译：</strong>有限尾数的浮点乘法与加法天然不满足加法结合律；在大模型推理前向图里，只要把仅有的三类含横向归约算子（RMSNorm、矩阵乘 Split-K 与注意力 Split-KV）的括号归约顺序彻底锁死、不再随外部并发批大小动态变阵，`temp=0` 乃至 RL 训推即可在任意并发下达到严格比特同构。
 
 {% endhint %}
@@ -112,7 +112,7 @@ $$
 
   - <strong>2. 能靠使用 `atomicAdd` 来解决 Batch Variance / 非确定性问题吗？</strong>
 
-      <strong>绝对不能！不仅解决不了，还会把情况搞得灾难性更糟！</strong> \\
+      <strong>绝对不能！不仅解决不了，还会把情况搞得灾难性更糟！</strong>
 
       原因十分硬核：<strong>GPU 硬件层面的 `atomicAdd` 并不保证多个并行 Warp/Thread Block 到达全局内存控制器的先后排队顺序！</strong> 如果把正常的批不变归约树比作“严格按学号点名相加”，那么 `atomicAdd` 就是“<strong>门口不发排号牌的旋转门</strong>”——谁先挤进门谁先往上加；只要显卡温度差了一度、隔壁请求占了半毫秒显存总线，进门顺序全乱套！换言之：
 
@@ -213,6 +213,17 @@ print(f"Sequential={seq_sum:.4f} | Split-K=8={splitk_sum:.4f} | atomicAdd unique
 
 {% endhint %}
 
+{% hint style="success" %}
+**动手试试：全书循序渐进 Capstone 积木组装（第 12 章 $$\to$$ 项目二 `stage3` 完备）**
+
+本章在 `projects/infra_async_engine/stage3_parallel_determinism.py` 完成 <strong>Tensor-Core BF16 硬件浮点行为模拟器</strong>与 <strong>`batch_invariant_reduce()`</strong> 固定平衡二叉树核：亲眼见证 `Split-K=1 (256.0)` 与 `Split-K=8 (227.0)` 的位级漂移、`atomicAdd` 在 20 次并发下吐出 11 个随机结果，以及固定二叉树在跨批大小下达成 `diff=0.0` 的确定性证明：
+
+```bash
+python projects/infra_async_engine/stage3_parallel_determinism.py
+```
+
+{% endhint %}
+
 {% hint style="info" %}
 **本章小结**
 
@@ -234,7 +245,7 @@ print(f"Sequential={seq_sum:.4f} | Split-K=8={splitk_sum:.4f} | atomicAdd unique
 
 ## 参考答案、Agentic 对比与追问延伸
 
-1.  <strong>I12 解答</strong>：开启确定性需同时锁死四层：PyTorch（`use_deterministic_algorithms` + `cudnn.deterministic`）、cuBLAS（`CUBLAS_WORKSPACE_CONFIG=:4096:8`）、NCCL（Ring/Simple/`NCCL_DETERMINISTIC`）与推理侧批不变核（如 SGLang `--enable-deterministic-inference`）。Batch Invariance 指同一样本无论单独跑还是混入任意大小动态 Batch 中输出比特级一致；其破坏源于硬件浮点非结合律遇上随 $$B$$ 切换并行归约树的三大算子（RMSNorm 行归约、GEMM Split-K、FlashDecoding Split-KV）。标准前向中几乎<strong>没有</strong> `atomicAdd`（仅存在某些反向离散 `scatter_add` 中）；而且 <strong>`atomicAdd` 绝对不能解决</strong>，因为硬件原子加的执行排队取决于不可控硬件调度时序，会引入跨运行的真随机性。\\
+1.  <strong>I12 解答</strong>：开启确定性需同时锁死四层：PyTorch（`use_deterministic_algorithms` + `cudnn.deterministic`）、cuBLAS（`CUBLAS_WORKSPACE_CONFIG=:4096:8`）、NCCL（Ring/Simple/`NCCL_DETERMINISTIC`）与推理侧批不变核（如 SGLang `--enable-deterministic-inference`）。Batch Invariance 指同一样本无论单独跑还是混入任意大小动态 Batch 中输出比特级一致；其破坏源于硬件浮点非结合律遇上随 $$B$$ 切换并行归约树的三大算子（RMSNorm 行归约、GEMM Split-K、FlashDecoding Split-KV）。标准前向中几乎<strong>没有</strong> `atomicAdd`（仅存在某些反向离散 `scatter_add` 中）；而且 <strong>`atomicAdd` 绝对不能解决</strong>，因为硬件原子加的执行排队取决于不可控硬件调度时序，会引入跨运行的真随机性。
 
       <strong>Agentic 差异</strong>：批不变性解决了策略内部数学概率 $$\pi_{\text{infer}} = \pi_{\text{train}}$$ 的一致，但 Agent 交互过程还要面临真实外部环境（网络、时间、容器）本身自带的状态非确定性。
 

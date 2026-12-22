@@ -376,6 +376,10 @@ print("有 Baseline (均值, 标准差):", grad_var(True))  # 均值期望理论
 \textbf{Agentic RL 中 Critic 价值的回归与采样成本约束}：在单轮数学推理中，Critic-Free（GRPO）表现极佳；但在多轮 Agentic RL（如 SWE-bench 代码修复、浏览器多步操作）中，环境交互成本高昂（每次工具执行耗时数秒至数分钟，很难对同一中间状态采样 $G=16$ 个平行沙箱分支），且奖励极度稀疏（往往只有最后第 30 轮才知道测试是否通过）。此时拥有 token/turn 级价值估计能力的 Actor-Critic（或轻量 Critic / Step-level PRM）能够通过 TD($\lambda$) 把终局奖惩精准回溯到具体的错误工具调用步骤，降低长程信用分配（Credit Assignment）方差。
 \end{agentic}
 
+\begin{tryit}[：全书循序渐进 Capstone 积木组装（第 2 章 $\to$ 项目一 \code{step1} \& \code{step3}）]
+本章解锁 \code{projects/algo\_rlvr\_reasoner/step1\_policy\_model.py} 中的解析梯度反传函数 \code{accumulate\_policy\_grad()}、Critic 价值头 \code{accumulate\_value\_grad()} 与 Schulman 估计器 \code{kl\_k1\_k2\_k3()}，并注入 \code{step3\_pg\_ppo\_grpo.py} 中的 \code{reinforce} 与 \code{reinforce\_base} 两种无偏策略梯度模式。阅读源码中“只加减状态基线不改期望却将方差压降数十倍”的逐样本梯度统计逻辑，为第 5 章升级 PPO/GRPO 铺平数学引擎。
+\end{tryit}
+
 \begin{summary}
 \begin{enumerate}
   \item $H(p, q) = H(p) + \KL(p \parallel q)$，故最小化交叉熵、最小化 Forward KL 与 MLE 等价；SFT 倾向 mode-covering，RL/OPD 倾向 mode-seeking（Reverse KL）。

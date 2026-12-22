@@ -368,6 +368,13 @@ def grpo_loss(new_logp, old_logp, ref_logp, adv, loss_mask,
 \end{itemize}
 \end{agentic}
 
+\begin{tryit}[：全书循序渐进 Capstone 积木组装（第 5 章 $\to$ 项目一 \code{step3}）]
+本章在 \code{projects/algo\_rlvr\_reasoner/step3\_pg\_ppo\_grpo.py} 的 \code{train\_pg\_algo()} 中正式点亮 \textbf{\code{algo="ppo"}}（Critic 价值估计 \code{predict\_value} + 双边斜率不对称 \code{clip}）与 \textbf{\code{algo="grpo"}}（移除 Critic、$G=8$ 组内均值/方差归一化 + \code{k3} KL 惩罚，实测 \code{Overall@1} 达到 \code{97.9\%}、\code{Hard@1} 跃升至 \code{96.9\%}）。在继续深入第 6 章后 GRPO 变体前，先跑通第 5 章两种核心算法对比：
+\begin{lstlisting}[language=bash]
+python projects/algo_rlvr_reasoner/step3_pg_ppo_grpo.py
+\end{lstlisting}
+\end{tryit}
+
 \begin{summary}
 \begin{enumerate}
   \item PPO 用 GAE 折中方差与偏差；GRPO 用同组 $G$ 次采样的均值作无偏 Baseline。除以 \code{std} 并非必须，相反会放大极端难度题（$p\approx 0$ 或 $1$）的梯度（Dr.GRPO 已证实去掉 \code{std} 或改用 RLOO 往往更稳）。

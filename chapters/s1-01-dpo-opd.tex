@@ -332,6 +332,10 @@ SFT / Off-Policy KD & 教师静态轨迹（Off-Policy） & 密集（逐 token）
 \textbf{Agentic 场景下的 DPO 与 OPD 差异}：在多轮工具交互中，直接做 Step-level/Trajectory-level DPO 极难构建同前缀严格配对的正负样本（环境反馈一旦分叉，后续状态完全不同）；而 \textbf{OPD 天然适配多轮 Agentic}：只需要学生与环境真实跑完一条轨迹（中间包含环境返回 $o_t$），在计算逆 KL 时对环境观测 token 屏蔽掩码（$m_t = 0$），教师模型仅需一次长上下文 Prefill 即可给学生全程每一轮的思考与工具调用动作打出密集纠正信号，完全不需要构造人工配对样本。
 \end{agentic}
 
+\begin{tryit}[：全书循序渐进 Capstone 积木组装（第 4 章 $\to$ 项目一 \code{step2}）]
+本章完成 \code{projects/algo\_rlvr\_reasoner/step2\_reward\_and\_preference.py} 的另两块关键模块：\textbf{\code{train\_dpo()}} 实时记录 \code{chosen\_logp\_delta}，对比 \code{nll\_coef=0.0}（纯 DPO 困难题 \code{Hard@1} 仅 \code{20.8\%}）与 \code{nll\_coef=0.18}（Cal-DPO 跃升至 \code{100.0\%}）；\textbf{\code{train\_opd()}} 让弱学生自己在线 \code{rollout()}、强教师算 \code{tea\_lp - stu\_lp} 逐词密集优势，18 步即把难题 \code{Hard@1} 推高至 \code{90.6\%}。可继续运行 \code{python projects/algo\_rlvr\_reasoner/step2\_reward\_and\_preference.py} 直接对照二者差异。
+\end{tryit}
+
 \begin{summary}
 \begin{enumerate}
   \item DPO 利用 KL 正则 RL 最优解消去配分函数，得到隐式奖励 $\hat{r}_\theta = \beta \log \frac{\pi_\theta}{\pi_{\text{ref}}}$；但离线对比存在长度作弊、Likelihood Displacement（正负样本概率同时下跌）与 OOD 过拟合三类 Reward Hacking。

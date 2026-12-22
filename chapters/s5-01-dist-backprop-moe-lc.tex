@@ -69,10 +69,31 @@
   \item \textbf{Gradient Accumulation 期间关闭冗余梯度通信（\code{no\_sync}）}：通常一次全局 Policy Step 需要拆成多个 Micro-batch 累加，只有最后一个 Micro-batch 才触发跨机 DP/FSDP 梯度 \code{ReduceScatter}/\code{AllReduce}，此前所有步都在本地显存默默累加梯度。
 \end{enumerate}
 
+\begin{sourcequote}[：Narayanan et al. (\emph{SC}, 2021, Megatron-LM 3D 并行)]
+\textbf{原文摘录：}
+\begin{quote}\small\itshape
+``Different forms of parallelism interact in non-trivial ways... sub-optimal combinations of tensor and pipeline model parallelism can lead to up to $2\times$ lower throughput, even with high-bandwidth network links between servers; tensor model parallelism is effective within a node (DGX A100 server) due to its expensive all-reduce communication.''
+\end{quote}
+\textbf{核心中文意译：}在千卡并行中，张量并行（TP）每层都要做高昂的 \code{AllReduce}，因此必须锁死在拥有 NVLink 的单机内部（$\le 8$ 卡），跨机则改用流水（PP）、专家（EP）与数据分片（FSDP）——并行形态配错一眼直接腰斩 $2\times$ 集群吞吐。
+\end{sourcequote}
+
 \section{手滑酿大祸：多 All-Reduce 几次 Loss 为何能把 AdamW 也送进急诊室？}
 \label{s5-01:sec-multi-allreduce}
 
-这道题看似是分布式框架代码手滑引发的低级 Bug，实则串联了\textbf{计算图微分链、SGD vs AdamW 优化动力学、梯度裁剪、混精度缩放以及 RL 多项损失耦合}五大核心底层原理！
+这道题看似是分布式框架代码手滑引发的低级 Bug，实则串联了\textbf{计算图微分链、SGD vs AdamW 优化动力学、梯度裁剪、混精度缩放以及 RL 多项损失耦合}五大核心底层原理！我们先用一张图（图~\ref{s5-01:fig-multi-allreduce}）把“看似无害的一行多余归约”如何在裁剪墙与 $\epsilon$ 陷阱里把 AdamW 弄崩溃拍清楚，再给出精确数学账。
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[
+  bx/.style={draw, rounded corners, fill=#1, minimum width=3.45cm, minimum height=1.8cm, align=center, font=\scriptsize},
+  >=Stealth]
+  \node[bx=green!10] (ok) at (0.8, 0) {\textbf{1. 正常仅做 1 次梯度 AVG}\\$\|g_1\|=0.3,\; \|g_2\|=0.9$\\均在裁剪墙 $1.0$ 之下\\完整保留 $\mathbf{3:1}$ 曲率信号};
+  \node[bx=red!10] (sum) at (5.0, 0) {\textbf{2. 误加 $k$ 次可微 SUM ($W^k\times$)}\\$W=64\implies \|g_1\|=19.2,\; \|g_2\|=57.6$\\双双撞平 $\tau=1.0$ 裁剪天花板\\曲率比例压扁成 $\mathbf{1:1}$ + NaN};
+  \node[bx=orange!12] (avg) at (9.2, 0) {\textbf{3. 误加可微 AVG ($1/W\times$)}\\微小 RL 梯度 $10^{-6}\to 1.56\times 10^{-8}$\\跌近 Adam $\epsilon=10^{-8}$ 分母墙\\有效步长塌至 $\mathbf{61\%}$，WD 硬拖归零};
+\end{tikzpicture}
+\caption{“多 All-Reduce 几次 Loss”在 $W=64$ 卡集群上绕过 AdamW 伪尺度不变性并酿成灾难的三条路径}
+\label{s5-01:fig-multi-allreduce}
+\end{figure}
 
 回答时首先必须做出极其关键的场景甄别：\textbf{“多 All-Reduce 了几次 Loss”在工程上通常表现为两种不同代码误操作，但本质结果都是给优化器送入了严重畸变或尺度错乱的梯度}。下面按最常见、最致命的错误形式逐层推导。
 
@@ -113,7 +134,31 @@
 \section{从单卡溢出到吞吐瓶颈：MoE 专家并行的双刃剑效应}
 \label{s5-01:sec-moe-ep}
 
-当 MoE 模型总参数达到 $671\text{B}\sim 1.6\text{T}$（包含数百个局部细粒度专家）时，单张显卡显存根本装不下全部专家，于是必须引入\textbf{专家并行（Expert Parallelism, EP）}——将不同编号的专家权重分散放置在不同的 GPU Rank 上，Token 经 Router 选中后通过 \code{All-to-All}（Dispatch 与 Combine）跨卡发送并取回计算结果。EP 对 RL 系统总体吞吐（Tokens/s/GPU）是一把鲜明的双刃剑（表~\ref{s5-01:tab-ep-throughput}）：
+当 MoE 模型总参数达到 $671\text{B}\sim 1.6\text{T}$（包含数百个局部细粒度专家）时，单张显卡显存根本装不下全部专家，于是必须引入\textbf{专家并行（Expert Parallelism, EP）}——将不同编号的专家权重分散放置在不同的 GPU Rank 上，Token 经 Router 选中后通过 \code{All-to-All}（Dispatch 与 Combine）跨卡发送并取回计算结果。先从图~\ref{s5-01:fig-ep-straggler} 直观感受为什么只要少数热门专家出现“路由扎堆”，其余 $7$ 张显卡就要原地空转等待最慢的那张卡：
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[
+  bar/.style={draw, minimum height=0.45cm, font=\scriptsize, anchor=west},
+  >=Stealth]
+  \node[font=\scriptsize\bfseries, anchor=west] at (0, 2.0) {均衡路由 (EP=8, 均载 512 toks)};
+  \fill[green!35] (0, 1.35) rectangle (3.1, 1.75); \draw (0, 1.35) rectangle (3.1, 1.75);
+  \node[font=\scriptsize, anchor=west] at (0.1, 1.55) {Rank0..7 均约 480--530 toks};
+  \fill[gray!18] (3.1, 1.35) rectangle (3.25, 1.75); \draw (3.1, 1.35) rectangle (3.25, 1.75);
+  \node[font=\scriptsize, anchor=west, green!50!black] at (3.45, 1.55) {同步栅栏浪费仅 $\mathbf{3.4\%}$};
+
+  \node[font=\scriptsize\bfseries, anchor=west] at (0, 0.75) {Zipf 偏态热点路由 (1905 vs 119 toks)};
+  \fill[red!45] (0, 0.1) rectangle (8.8, 0.5); \draw (0, 0.1) rectangle (8.8, 0.5);
+  \node[font=\scriptsize, anchor=west] at (0.15, 0.3) {热点 Rank 0 狂算 1,905 tokens ($3.72\times$)};
+  \fill[blue!25] (0, -0.5) rectangle (0.6, -0.1); \draw (0, -0.5) rectangle (0.6, -0.1);
+  \fill[red!12, dashed] (0.6, -0.5) rectangle (8.8, -0.1); \draw[dashed] (0.6, -0.5) rectangle (8.8, -0.1);
+  \node[font=\scriptsize, anchor=west, red!75!black] at (0.8, -0.3) {Rank 7 仅算 119 tokens —— 全局 \textbf{73.1\%} 算力空转干等木桶最慢卡!};
+\end{tikzpicture}
+\caption{MoE 专家并行（EP=8）在 Zipf 偏态路由下的热点木桶效应（All-to-All 同步栅栏等待）}
+\label{s5-01:fig-ep-straggler}
+\end{figure}
+
+EP 对 RL 系统总体吞吐（Tokens/s/GPU）是一把鲜明的双刃剑（表~\ref{s5-01:tab-ep-throughput}）：
 
 \begin{table}[htbp]
 \centering
@@ -139,6 +184,14 @@ RL 场景独有冲击 & 结合 \textbf{DeepEP + 双微批乒乓（Dual-Batch Ove
   \item \textbf{RL 训练中首选 Dropless MoE（如 GroupedGEMM）+ 周期性负载监控}：不要像部分早期预训练那样粗暴丢弃溢出的 token（Token Dropping），因为 RL 对关键反思节点（\code{Wait}/\code{Check}）的梯度敏感度极高，丢失恰好路由撞车的关键 token 会引入严重偏差。
 \end{enumerate}
 \end{engineering}
+
+\begin{sourcequote}[：Fedus, Zoph \& Shazeer (\emph{JMLR}, 2022, Switch Transformers)]
+\textbf{原文摘录：}
+\begin{quote}\small\itshape
+``A capacity factor greater than 1.0 creates additional buffer to accommodate for when tokens are not perfectly balanced across experts. If too many tokens are routed to an expert (referred to later as dropped tokens), computation is skipped...''
+\end{quote}
+\textbf{核心中文意译：}预训练 MoE 通过容量因子（Capacity Factor）直接“丢弃并跳过计算”溢出热点专家的 token 以保护步长吞吐；但放到 RL 阶段，丢弃恰好卡在推理解题分水岭的词元等价于让策略梯度出现结构性截断，故 RL 训练普遍需切换至全保留的 Dropless GroupedGEMM 或动态复制热点专家。
+\end{sourcequote}
 
 \section{百万上下文不停机：Long Context 并行与 FSDP2 异步重叠术}
 \label{s5-01:sec-lc-fsdp}
@@ -213,7 +266,45 @@ RL 场景独有冲击 & 结合 \textbf{DeepEP + 双微批乒乓（Dual-Batch Ove
 在 Agentic RL 中，多轮任务会产生极端跨度的长度分布（例如同一全局 Batch 里既混着 2 步快手查完直接交卷的 $1.5\text{k}$ 样本，又躺着 30 轮代码仓库排查的 $96\text{k}$ 巨兽）。此时若采用纯统一大 CP（比如所有节点强制捆绑 CP=8），短样本强行切成每秒仅百 token 的碎片反而导致 CP 通信严重无法掩盖；而现代分布式框架支持 \textbf{Dynamic Batching / Length-Bucketed CP Routing}：将短序列送往 CP=1 的多 DP 副本并行吞吐，仅将真正超长轨迹路由至启用 CP=8/16 的专用组进行梯度累加后合并反传！
 \end{agentic}
 
-\begin{tryit}[：Chunked Logprob 分块省显存 + 安全监控规约 + \code{no\_sync} 全局归一化模板]
+\begin{sourcequote}[：Liu et al. (\emph{ICLR}, 2024, Ring Attention) \& Zhao et al. (\emph{VLDB}, 2023, PyTorch FSDP)]
+\textbf{原文摘录 1（ICLR 2024，Ring Attention 长序列通信完全重叠）：}
+\begin{quote}\small\itshape
+``We present a novel approach, Ring Attention with Blockwise Transformers (Ring Attention), which leverages blockwise computation of self-attention and feedforward to distribute long sequences across multiple devices while fully overlapping the communication of key-value blocks with the computation of blockwise attention.''
+\end{quote}
+\textbf{原文摘录 2（VLDB 2023，PyTorch FSDP 预取消除通讯气泡）：}
+\begin{quote}\small\itshape
+``Thirdly, although parameter sharding design inevitably inserts communications, which might block computations and introduces bubbles during execution, FSDP can squeeze out bubbles using an abundant set of tools to aggressively overlap communication with computation through operation reordering and parameter prefetching.''
+\end{quote}
+\textbf{核心中文意译：}一纵（CP 长序列切分）与一横（FSDP2 参数状态切分）均依赖同一底层工程哲学：借由独立 NCCL 通信流提前异步预取下一个计算块或下一层参数，把原本阻塞显卡等待网络的“红绿灯气泡”严丝合缝藏入当前计算周期之后。
+\end{sourcequote}
+
+\begin{tryit}[：实验 A —— 纯 Python 复现 Multi-All-Reduce 失真与 EP=8 热点木桶效应]
+无需 GPU，直接用 20 行标准库复现“多 All-Reduce 几次 Loss”如何抹平 \code{clip\_grad\_norm\_} 曲率并在 AdamW $\epsilon$ 下失效，以及 Zipf 热门专家路由如何令 $8$ 卡损失 $73.1\%$ 算力：
+\begin{lstlisting}[language=Python]
+import random
+
+def check_allreduce_bug(g1=0.3, g2=0.9, tiny_g=1e-6, mult=1.0, clip=1.0, eps=1e-8):
+    g1c, g2c = min(g1 * mult, clip), min(g2 * mult, clip)
+    tg = tiny_g * mult
+    adam_eff = tg / (tg + eps)                                   # 分母 eps 相对权重比: 1.0 代表不受损
+    return g1c, g2c, g2c / g1c, adam_eff
+
+for tag, m in [("Normal 1x AVG", 1.0), ("Bug +1 SUM (64x)", 64.0), ("Bug diff AVG (1/64)", 1/64)]:
+    a, b, r, eff = check_allreduce_bug(mult=m)
+    print(f"{tag:20s} -> clipped=({a:.4f},{b:.4f}) ratio={r:.2f}x | tiny_g Adam={eff*100:.1f}%")
+
+rng = random.Random(123)
+zipf_w = [1.0 / ((i + 1) ** 1.35) for i in range(8)]
+loads = [0] * 8
+for _ in range(2048 * 2):
+    loads[rng.choices(range(8), weights=zipf_w, k=1)[0]] += 1
+idle_pct = (max(loads) - sum(loads)/8) / max(loads) * 100
+print(f"EP=8 Zipf loads={loads} | Barrier wasted GPU cycles={idle_pct:.1f}% ({max(loads)/512:.2f}x straggler)")
+\end{lstlisting}
+\textbf{代码逐行拆解}：第 3--7 行定量对比全局梯度裁剪墙 \code{clip=1.0} 与 Adam $\epsilon=10^{-8}$ 分母在不同缩放倍率 $64\times$ 与 $1/64\times$ 下的失效情况；第 13--19 行按重尾幂律分配 4096 次专家访问，计算 8 张卡因等待最繁忙热点而损耗的算力占比。
+\end{tryit}
+
+\begin{tryit}[：实验 B —— Chunked Logprob 分块省显存 + 安全监控规约 + \code{no\_sync} 全局归一化模板]
 下面给出大词表长序列 RL 训练器里防 OOM 与防“多 All-Reduce Bug”的三大必抄工程模板：
 \begin{lstlisting}[language=Python]
 import contextlib, torch, torch.distributed as dist
@@ -253,17 +344,17 @@ optimizer.step(); optimizer.zero_grad()
 \textbf{代码逐行拆解}：第 6--15 行展示“Chunked Cross-Entropy / Logprob”的威力：即便整条打包序列长达 $65{,}536$ tokens，循环内部每步只在显存里实例化 \code{1024 x 151936} 的局部 \code{logits\_c}，算完局部 \code{loss\_c.backward()} 就释放；第 14 行按预先跨卡同步好的纯标量常数 \code{global\_valid\_tokens} 归一化，第 19--21 行则强制要求任何用于看门狗和日志面板的 \code{all\_reduce} 都必须完全脱离反向计算图。
 \end{tryit}
 
-\begin{experiment}[：Chunked Logits 显存降幅与“多 All-Reduce 几次”数值崩溃实测]
-针对长度 $T_{\text{pack}} = 65{,}536$、Qwen 词表 $V = 151{,}936$ 的单步打包训练，以及一个 $W = 8$ 卡分布式集群进行数值核对实验：
+\begin{experiment}[：Chunked Logits 显存降幅、Multi-All-Reduce 数值崩溃与 EP=8 木桶实测]
+针对长度 $T_{\text{pack}} = 65{,}536$、Qwen 词表 $V = 151{,}936$ 的单步打包训练，结合上面实验 A 的 $W=64$ 卡归约误操作与 $\text{EP}=8$ 负载木桶脚本，实测结果如下：
 \begin{itemize}
   \item \textbf{实验一（全量 Logits vs \code{chunk=1024} 分块显存峰值）}：一次性产出 $(65{,}536 \times 151{,}936)$ 的 BF16 Logits 张量就高达 \textbf{$\mathbf{18.55\text{ GB}}$}（若转 FP32 更高达 \textbf{$\mathbf{37.10\text{ GB}}$}！），还没算反向缓存就把卡打爆；改为 \code{chunk=1024} 分块后，单块 Logits 峰值锐减至 \textbf{$\mathbf{0.29\text{ GB}}$}（BF16）——\textbf{整整降低 $\mathbf{64.0\times}$ 峰值显存}，且计算精度一丝不减！
-  \item \textbf{实验二（$W=8$ 卡集群下“多 All-Reduce Loss”有效梯度缩放倍率对比）}：
+  \item \textbf{实验二（$W=64$ 卡集群下“多 All-Reduce Loss”有效梯度与 Adam 失真实测）}：
   \begin{enumerate}
-    \item \textbf{标准基线（框架自动做 1 次梯度 AVG）}：有效梯度缩放倍率 $= \mathbf{1.00\times}$，原本两步曲率范数 $\|g_1\|=0.3$ 与 $\|g_2\|=0.9$ 均稳居 \code{clip\_grad\_norm\_=1.0} 之内，保留 $3:1$ 精确步幅信号；
-    \item \textbf{手滑多做 1 次带梯度 \code{SUM} All-Reduce}：梯度突增为 \textbf{$\mathbf{8.00\times}$}（$\|g_1\|=2.4, \|g_2\|=7.2$ 双双撞死 $1.0$ 裁剪墙被强行削平！若换在 $W=64$ 卡集群上，多做 1 次就是 $64\times$）；
-    \item \textbf{手滑多做 2 次带梯度 \code{SUM} All-Reduce}：在 $W=8$ 卡上暴涨至 \textbf{$\mathbf{64.00\times}$}，极易直接引爆 BF16 中间激活梯度溢出出现 \code{NaN}；
-    \item \textbf{误对带计算图 \code{loss} 调用 \code{ReduceOp.AVG} 再叠 DDP 平均}：梯度缩水至 \textbf{$\mathbf{0.1250\times}$（仅剩 $1/8$）}；对于 RL 微小策略梯度（如 $10^{-6}$ 量级，缩水后逼近 Adam $\epsilon = 10^{-8}$），Adam 有效步长骤然塌缩，与此同时解耦 Weight Decay 丝毫未降，模型权重被悄无声息拖向零点。
+    \item \textbf{标准基线（框架自动做 1 次梯度 AVG）}：两步梯度范数稳居 \code{(0.3000, 0.9000)}，精确维持 \textbf{$\mathbf{3.00\times}$} 相对步幅比；即便遇到 $10^{-6}$ 微弱 RL 策略梯度，Adam 有效更新效率仍保持 \textbf{$\mathbf{99.0\%}$}；
+    \item \textbf{手滑多做 1 次带梯度 \code{SUM}（放大 $64\times$）}：梯度突增为 $19.2$ 与 $57.6$，双双被 \code{clip\_grad\_norm\_=1.0} 裁剪成 \code{(1.0000, 1.0000)}，两步曲率比彻底压平为 \textbf{$\mathbf{1.00\times}$}！（若连错两次则是 $4096\times$ 直接击穿 BF16 上界引发 \code{NaN}）；
+    \item \textbf{误对带计算图 \code{loss} 调用 \code{ReduceOp.AVG} 再叠 DDP 平均（缩水 $1/64$）}：虽然方向比例仍在，但 $10^{-6}$ 的精细策略梯度瞬间跌成 $1.56\times 10^{-8}$，在 $\epsilon=10^{-8}$ 分母主导下 Adam 有效更新倍率骤降至 \textbf{$\mathbf{61.0\%}$}，与此同时解耦 Weight Decay 丝毫未降，模型权重被悄无声息拖向零点。
   \end{enumerate}
+  \item \textbf{实验三（EP=8 均匀路由 vs Zipf 热点木桶阻滞实测）}：均载 512 tokens 下，均匀路由最慢卡仅 530 tokens（同步等待浪费 \textbf{$\mathbf{3.4\%}$}）；而在偏态 Zipf 分布（\code{[1905, 759, 450, 317, 214, 177, 155, 119]}）下，热点 Rank 0 积压高达 \textbf{1,905 tokens（$\mathbf{3.72\times}$ 满载）}，拖累整机群在每个 All-to-All 栅栏上白白空转损失 \textbf{$\mathbf{73.1\%}$} 有效 GPU 算力！这也印证了工程中启用 DeepEP 双微批乒乓与 Aux-Loss-Free 均衡偏置的必要性。
 \end{itemize}
 \end{experiment}
 
@@ -302,7 +393,12 @@ optimizer.step(); optimizer.zero_grad()
 \section*{延伸阅读}
 \addcontentsline{toc}{section}{延伸阅读}
 \begin{itemize}
-  \item Liu, H., et al. \emph{Ring Attention with Blockwise Transformers for Near-Infinite Context}. ICLR, 2024.
-  \item Jacobs, S. A., et al. \emph{DeepSpeed Ulysses: System Optimizations for Enabling Training of Extreme Long Sequence Transformer Models}. 2023.
-  \item PyTorch Team. \emph{PyTorch FSDP2: Per-Parameter DTensor Sharding and Prefetch Overlap}. 2024--2025.
+  \item \textbf{[Peer-Reviewed · 大规模 3D 并行基石]} Narayanan, D., Shoeybi, M., Casper, J., et al. \emph{Efficient Large-Scale Language Model Training on GPU Clusters Using Megatron-LM}. SC, 2021.
+  \item \textbf{[Peer-Reviewed · 专家并行与 Drop 风险]} Fedus, W., Zoph, B., \& Shazeer, N. \emph{Switch Transformers: Scaling to Trillion Parameter Models with Simple and Efficient Sparsity}. JMLR, 2022.
+  \item \textbf{[Peer-Reviewed · Varlen 打包基础]} Dao, T., et al. \emph{FlashAttention: Fast and Memory-Efficient Exact Attention with IO-Awareness}. NeurIPS, 2022.
+  \item \textbf{[Peer-Reviewed · FSDP 通信重叠]} Zhao, Y., Gu, A., Varma, R., et al. \emph{PyTorch FSDP: Experiences on Scaling Fully Sharded Data Parallel}. VLDB, 2023.
+  \item \textbf{[序列并转置先驱]} Jacobs, S. A., et al. \emph{DeepSpeed Ulysses: System Optimizations for Enabling Training of Extreme Long Sequence Transformer Models}. arXiv:2309.14509, 2023.
+  \item \textbf{[Peer-Reviewed · 环形长序列]} Liu, H., Zaharia, M., \& Abbeel, P. \emph{Ring Attention with Blockwise Transformers for Near-Infinite Context}. ICLR, 2024.
+  \item \textbf{[开源工程 · PyTorch DTensor FSDP2]} PyTorch Team. \emph{PyTorch FSDP2: Per-Parameter DTensor Sharding and Prefetch Overlap}. 2024--2025.
+  \item \textbf{[开源工程 · 异步宽 EP]} DeepSeek-AI. \emph{DeepEP: High-Throughput All-to-All Communication Library for MoE}. 2025.
 \end{itemize}

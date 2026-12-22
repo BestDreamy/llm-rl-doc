@@ -101,7 +101,27 @@ score_rejected = reward_model(x, y_l)  # 标量分数 r(x, y_l)，形状 [batch]
 rm_loss = -F.logsigmoid(score_chosen - score_rejected).mean()
 ```
 
-<strong>那什么又是 RLVR 呢？</strong>近两年 DeepSeek-R1、OpenAI o1 等强推理模型证明了一件事：如果是<strong>数学题、代码题、单元测试</strong>，答案的对错本来就能用 Python 脚本或编译器 $$100\%$$ 客观验证（叫做 <strong>RLVR, Reinforcement Learning with Verifiable Rewards</strong>），<strong>根本不需要人类标注、也不需要专门训一个容易被骗的神经网络 RM</strong>——直接拿验证脚本当裁判即可！省掉了巨型 RM 显存后，RL 就正式迈入了如今最主流的 RLVR 时代。
+{% hint style="info" %}
+**同行评审文献原文摘录（RLHF 两阶段范式：Ouyang et al., NeurIPS 2022）**
+
+<em>“We collect a dataset of comparisons between model outputs, where labelers indicate which output they prefer... We fine-tune the supervised policy to optimize this reward using the PPO algorithm.”</em>
+
+<strong>译注</strong>：我们在模型生成的多组回答上收集“哪条更好”的人类偏好友好度排序，训练出奖励模型，再用 PPO 强化学习去优化监督微调后的策略（2022 年确立了现代大模型 RLHF 对齐工业范式）。
+
+{% endhint %}
+
+<strong>那什么又是 RLVR 呢？</strong>近两年（2024–2025）DeepSeek-R1、OpenAI o1 等强推理模型证明了一件事：如果是<strong>数学题、代码题、单元测试</strong>，答案的对错本来就能用 Python 脚本或编译器 $$100\%$$ 客观验证（叫做 <strong>RLVR, Reinforcement Learning with Verifiable Rewards</strong>），<strong>根本不需要人类标注、也不需要专门训一个容易被骗的神经网络 RM</strong>——直接拿验证脚本当裁判即可！这一范式传承了 2017 年 AlphaGo Zero 用“纯规则胜负”击败人类经验的思路，并于 2025 年在发表于 <em>Nature</em> 的 DeepSeek-R1 论文中在大语言模型上获得全面验证。
+
+{% hint style="info" %}
+**同行评审文献原文摘录（纯 RL 超越人类样本：Silver et al., <em>Nature</em>, 2017；DeepSeek-AI, <em>Nature</em>, 2025）**
+
+<em>“Here we introduce an algorithm based solely on reinforcement learning, without human data, guidance or domain knowledge beyond game rules.”</em> —— D. Silver et al., <em>Nature</em> 550 (2017)
+
+<em>“Here we show that the reasoning abilities of LLMs can be incentivized through pure reinforcement learning (RL), obviating the need for human-labelled reasoning trajectories. The proposed RL framework facilitates the emergent development of advanced reasoning patterns, such as self-reflection, verification and dynamic strategy adaptation.”</em> —— DeepSeek-AI, <em>Nature</em> 645 (2025)
+
+<strong>译注</strong>：正像 2017 年 AlphaGo Zero 证明不喂人类棋谱只靠棋盘胜负规则也能练出超越人类的棋艺一样，2025 年 DeepSeek-R1 在 <em>Nature</em> 上证明了大模型的“自我反思、验算与动态换策略”等高级推理能力，无需人工手写海量思维链轨迹，纯靠可验证结果奖励的 RL 就能自发涌现。
+
+{% endhint %}
 
 ### 什么是 Rollout？它和普通的“模型推理”有什么区别？
 
@@ -215,7 +235,11 @@ reward = sandbox_env.evaluate_final_state()  # 跑隐藏单元测试验收整库
 
 ## 手算一遍：一轮最朴素的 LLM RL 训练究竟在算什么？
 
-为了让你彻底不怕后面的各种公式，我们先不用任何微积分符号，手动模拟一轮针对题目 `"17 * 24 = ?"`（提示词 $$x$$，正确答案 `408`）的 <strong>GRPO</strong> 训练。
+为了让你彻底不怕后面的各种公式，我们先不用任何微积分符号，手动模拟一轮针对题目 `"17 * 24 = ?"`（提示词 $$x$$，正确答案 `408`）的 <strong>GRPO</strong> 训练。先看图 1.6 建立最直观的空间图景：同一道题派出 4 个分身写草稿，通过组平均线决定“抬高谁、压低谁”。
+
+![](assets/s0-00-intro-rl-intuition-6.svg)
+
+*图 1.6　GRPO 同题组对比的物理直觉：用四份草稿的平均分 $$\bar{R}=0.5$$ 当标尺，高于均线给正梯度激励，低于均线给负梯度抑制*
 
 ### 第一步：同题画四份草稿（Group Rollout）
 
@@ -260,16 +284,16 @@ $$
 
 ### 把全书放到一张闭环图里：算法和 Infra 到底分别管哪一段？
 
-图 1.6 画出了真实 GPU 集群上 LLM RL 训练每一分钟都在循环运转的 6 步流水线。读懂了这张图，后面 14 章你都能立刻对号入座！
+图 1.7 画出了真实 GPU 集群上 LLM RL 训练每一分钟都在循环运转的 6 步流水线。读懂了这张图，后面 14 章你都能立刻对号入座！
 
-![](assets/s0-00-intro-rl-intuition-6.svg)
+![](assets/s0-00-intro-rl-intuition-7.svg)
 
-*图 1.6　LLM RL 端到端闭环架构全景：上半圈主要是推理引擎与沙盒调度（Infra），下半圈是损失设计（算法）与分布式反传*
+*图 1.7　LLM RL 端到端闭环架构全景：上半圈主要是推理引擎与沙盒调度（Infra），下半圈是损失设计（算法）与分布式反传*
 
 {% hint style="success" %}
 **动手试试：25 行 PyTorch 代码跑通你的第一个完整 RL 闭环（附逐行拆解）**
 
-哪怕手头没有 8 张 H100，你也可以在笔记本 CPU 上跑通下面这 25 行完整 RL 循环（对应图 1.6 的全部 6 步）。我们让一个 4 选 1 的极简策略学会选出唯一满分选项（下标 2）：
+哪怕手头没有 8 张 H100，你也可以在笔记本 CPU 上跑通下面这 25 行完整 RL 循环（对应图 1.7 的全部 6 步）。我们让一个 4 选 1 的极简策略学会选出唯一满分选项（下标 2）：
 
 ```python
 import torch, torch.nn.functional as F
@@ -303,7 +327,7 @@ for step in range(40):
 print("训练后各选项概率:", F.softmax(logits, dim=-1).detach().round(decimals=3))
 ```
 
-<strong>代码逐行对照图 1.6 拆解：</strong>
+<strong>代码逐行对照图 1.7 拆解：</strong>
 
   - 第 10–13 行是 <strong>Rollout 阶段</strong>：特意包裹在 `torch.no_grad()` 里只抽样并留存 `idx` 和 `old_logp`；真实分布式集群中这一段跑在 vLLM / SGLang 上。
 
@@ -370,8 +394,16 @@ print("训练后各选项概率:", F.softmax(logits, dim=-1).detach().round(deci
 
 ## 延伸阅读
 
-  - A. Karpathy. <em>Deep Dive into LLMs like ChatGPT</em> (Pretraining / SFT / RLHF / RL Intuition). 2025.
+  - <strong>[Peer-Reviewed · Nature 2015]</strong> V. Mnih et al. <em>Human-level control through deep reinforcement learning</em>. <em>Nature</em>, 518:529–533, 2015.
 
-  - L. Ouyang et al. <em>Training language models to follow instructions with human feedback</em> (InstructGPT / RLHF). NeurIPS, 2022.
+  - <strong>[Peer-Reviewed · Nature 2017]</strong> D. Silver et al. <em>Mastering the game of Go without human knowledge</em> (AlphaGo Zero). <em>Nature</em>, 550:354–359, 2017.
 
-  - DeepSeek-AI. <em>DeepSeek-R1: Incentivizing Reasoning Capability in LLMs via Reinforcement Learning</em>. arXiv:2501.12948, 2025.
+  - <strong>[Peer-Reviewed · NeurIPS 2017]</strong> P. F. Christiano et al. <em>Deep Reinforcement Learning from Human Preferences</em>. NeurIPS, 2017.
+
+  - <strong>[Peer-Reviewed · NeurIPS 2020]</strong> N. Stiennon et al. <em>Learning to summarize from human feedback</em>. NeurIPS, 2020.
+
+  - <strong>[Peer-Reviewed · NeurIPS 2022]</strong> L. Ouyang et al. <em>Training language models to follow instructions with human feedback</em> (InstructGPT). NeurIPS, 2022.
+
+  - <strong>[Peer-Reviewed · Nature 2025]</strong> DeepSeek-AI. <em>DeepSeek-R1 incentivizes reasoning in LLMs through reinforcement learning</em>. <em>Nature</em>, 645(8081), 2025 (DOI: 10.1038/s41586-025-09422-z; arXiv:2501.12948).
+
+  - <strong>[Frontier Technical Lecture · 2025]</strong> A. Karpathy. <em>Deep Dive into LLMs like ChatGPT</em> (Pretraining / SFT / RLHF / RL Intuition). 2025.

@@ -66,6 +66,12 @@
   \item \textbf{Reverse KL（图~\ref{s0-01:fig-kl}(b)，Mode-Seeking，专攻稳妥主峰的偏科生）}：$\KL(q_\theta \parallel p) = \E_{x \sim q_\theta}[\log \frac{q_\theta(x)}{p(x)}]$。这次把采样主角换成了\textbf{学生 $q_\theta$}：只要学生自己不去踩某个写法（$q_\theta(x) \approx 0$），即便老师其实还会另一种写法（$p(x) > 0$），学生根本采样不到它，惩罚就是 $0$；相反，如果学生胆敢在老师认为胡扯的地方（$p(x) \approx 0$）给高概率，惩罚当场爆炸！因此 RL 正则与 On-Policy Distillation（OPD）普遍用 Reverse KL，逼着学生主动锁定老师最有把握的精准推理峰（绿虚线）。
 \end{itemize}
 
+\begin{sourcequote}[（信息散度的不对称性溯源：Kullback \& Leibler, \emph{Ann. Math. Stat.}, 1951）]
+\emph{“We define the mean information for discrimination between $H_1$ and $H_2$ per observation from $\mu_1$ as $I(1:2) = \int f_1(x) \log \frac{f_1(x)}{f_2(x)} d\lambda(x)$... $I(1:2)$ is not symmetric in $\mu_1$ and $\mu_2$. In general $I(1:2) \neq I(2:1)$.”}
+
+\textbf{译注}：早在 1951 年 KL 散度诞生之初，Kullback 与 Leibler 就明确定义了它不是对称“距离”（把参考基准和拟合对象互换就会得到完全不同的结果）。正是这一 75 年前的数学性质，造就了今天 LLM 里 SFT“泛而易幻觉”与 RL/OPD“精而重主峰”的行为分野。
+\end{sourcequote}
+
 \subsection{核心恒等式：从交叉熵到 KL 散度与 MLE}
 
 搞清图形意义后，三行数学恒等式就顺理成章了。设真实数据分布（或参考/教师分布）为 $p(x)$，模型参数化分布为 $q_\theta(x)$。信息论中三个基础量分别定义为（下文推导与直觉算例中的 $\log$ 均指自然对数 $\ln$，单位为 nats）：
@@ -197,7 +203,24 @@ RL 的目标函数本质上是期望回报 $J(\theta) = \E_{\tau \sim \pi_\theta
 \end{itemize}
 
 \subsection{算例 1：序列级 IS 的方差爆炸计算}
-假设某 CoT 回答长度 $T = 2000$，训练与推理策略在每个 token 上存在看似微小的随机对数概率偏差 $\delta_t \sim \mathcal{N}(0, 0.02^2)$。则整条序列的对数权重和为 $\sum_{t=1}^{2000} \delta_t \sim \mathcal{N}(0, 2000 \times 0.0004) = \mathcal{N}(0, 0.8)$，对应标准差 $\sigma = \sqrt{0.8} \approx 0.894$。于是整条序列的重要性比率 $\rho(\tau) = \exp(\sum \delta_t)$ 在 $\pm 2\sigma$ 区间内即可波动于 $[\exp(-1.79), \exp(+1.79)] \approx [0.167, 5.99]$；若偏差扩大至 $0.05$，方差达到 $5.0$，$\rho(\tau)$ 将在 $[0.011, 88.2]$ 之间剧烈震荡，直接击穿梯度更新。
+假设某 CoT 回答长度 $T = 2000$，训练与推理策略在每个 token 上存在看似微小的随机对数概率偏差 $\delta_t \sim \mathcal{N}(0, 0.02^2)$。则整条序列的对数权重和为 $\sum_{t=1}^{2000} \delta_t \sim \mathcal{N}(0, 2000 \times 0.0004) = \mathcal{N}(0, 0.8)$，对应标准差 $\sigma = \sqrt{0.8} \approx 0.894$。于是整条序列的重要性比率 $\rho(\tau) = \exp(\sum \delta_t)$ 在 $\pm 2\sigma$ 区间内即可波动于 $[\exp(-1.79), \exp(+1.79)] \approx [0.167, 5.99]$；若偏差扩大至 $0.05$，方差达到 $5.0$，$\rho(\tau)$ 将在 $[0.011, 88.2]$ 之间剧烈震荡，直接击穿梯度更新。下面这段纯 Python 实验直观展示 4096 长度下“连乘”与“几何平均”有效样本量（ESS）的天壤之别：
+
+\begin{lstlisting}[language=Python]
+import math, random
+random.seed(42)
+N, T = 16, 4096  # 一组 16 条 4K 长推理轨迹，每步仅有 sigma=0.04 的微小对数差
+deltas = [[random.gauss(0.0, 0.04) for _ in range(T)] for _ in range(N)]
+
+def ess(log_weights):
+    m = max(log_weights)
+    w = [math.exp(x - m) for x in log_weights]
+    wn = [v / sum(w) for v in w]
+    return 1.0 / sum(v * v for v in wn), max(wn)
+
+seq_ess, seq_top1 = ess([sum(row) for row in deltas])          # 原始连乘序列 IS
+geo_ess, geo_top1 = ess([sum(row) / T for row in deltas])      # GSPO 几何平均 (除以长度 T)
+print(f"Seq-IS ESS={seq_ess:.2f}/{N} (top1={seq_top1:.1%}) | GSPO-IS ESS={geo_ess:.2f}/{N} (top1={geo_top1:.1%})")
+\end{lstlisting}
 
 \subsection{拒绝采样（Rejection Sampling）与 RFT}
 
@@ -212,6 +235,25 @@ RL 的目标函数本质上是期望回报 $J(\theta) = \E_{\tau \sim \pi_\theta
 
 \section{策略梯度定理与 Baseline 减方差}
 \label{s0-01:sec-pg-baseline}
+
+先用图~\ref{s0-01:fig-pg-steering} 从生活直觉看懂策略梯度在干什么：把大模型当成一辆车，\textbf{模型自己选出来的词 $\nabla_\theta \log \pi_\theta$ 负责决定“方向盘往哪打”}，而\textbf{扣掉平均水平后的优势值 $(G_t - b)$ 负责决定“踩前进油门还是挂倒挡”}。
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[
+  blk/.style={draw, rounded corners, fill=#1, minimum height=1.25cm, align=center, font=\scriptsize},
+  >=Stealth]
+  \node[blk=blue!10, minimum width=2.8cm] (dir) at (0, 0) {\textbf{方向盘：对数似然梯度}\\$\nabla_\theta \log \pi_\theta(a_t \mid s_t)$\\（指向提高该词概率的方向）};
+  \node[font=\large\bfseries] at (2.25, 0) {$\times$};
+  \node[blk=orange!10, minimum width=3.2cm] (gas) at (4.7, 0) {\textbf{带正负号油门：优势 $A_t$}\\$G_t - b(s_t)$（减 Baseline!）\\对全正得分剥去虚高基底};
+  \node[font=\large\bfseries] at (7.05, 0) {$\implies$};
+  \node[blk=green!12, minimum width=3.5cm] (upd) at (9.7, 0) {\textbf{精准参数更新}\\好回答 $A>0$ 踩油门放大\\差回答 $A<0$ 倒车压低！};
+  \draw[->, thick] (dir.east) -- (gas.west);
+  \draw[->, thick] (gas.east) -- (upd.west);
+\end{tikzpicture}
+\caption{策略梯度直观图解：对数梯度决定“推哪个词的概率上升”，减掉平均基线后的 $A_t$ 决定“该往前推还是往后踩”且保持期望严格无偏}
+\label{s0-01:fig-pg-steering}
+\end{figure}
 
 将语言生成建模为马尔可夫决策过程（MDP）：提示词为初始状态 $s_0 = x$，第 $t$ 步输出 token $a_t = y_t \in V$，状态转移为确定性拼接 $s_{t+1} = (x, y_{\le t})$（而在 Agentic 场景中，当模型发起工具调用后，环境返回的观测 $o_t$ 使状态转移变为随机环境动力学）。
 
@@ -243,6 +285,14 @@ J(\theta) = \E_{\tau \sim \pi_\theta}[R(\tau)] = \sum_\tau P_\theta(\tau) R(\tau
 减去仅与状态 $s_t$（或同一组 Prompt $x$）相关的 Baseline，在期望上严格无偏，但能把梯度的信号基准从“绝对得分高低”转化为“\textbf{比平均水平好多少}”（即 Advantage $A_t = G_t - b(s_t)$），从而使奖励全为正时也不会盲目抬高烂回答的概率。
 \end{keypoint}
 
+\begin{sourcequote}[（无偏 Baseline 与值函数减方差：Williams, \emph{Mach. Learn.}, 1992；Sutton et al., \emph{NeurIPS}, 1999）]
+\emph{“One possibility... is to pick a reinforcement baseline that minimizes the variance of the individual weight changes over time.”} —— R. J. Williams, \emph{Machine Learning} 8 (1992)
+
+\emph{“Learning a value function and using it to reduce the variance of the gradient estimate appears to be essential for rapid learning.”} —— R. S. Sutton et al., \emph{NeurIPS} 12 (1999)
+
+\textbf{译注}：早在 1992 年 REINFORCE 原论文与 1999 年策略梯度定理证明中就已确立：只要 Baseline 只依赖状态（不偷看当前动作），减去它就严格保持梯度无偏，同时是压低方差、加速收敛的关键杠杆——今天 GRPO 的组均值基线正是这一定理在 30 年后的最简复用。
+\end{sourcequote}
+
 \begin{tryit}[：18 行代码亲测 Baseline 如何大幅砍掉梯度方差 + IS 纠偏]
 假设某题只有两个动作 \code{A}(奖 +1) 与 \code{B}(奖 +10)，分别体验用原始分、减均值 Baseline 以及旧策略 IS 重加权后的梯度区别：
 \begin{lstlisting}[language=Python]
@@ -268,8 +318,8 @@ print("有 Baseline (均值, 标准差):", grad_var(True))  # 均值期望理论
 \textbf{代码拆解}：第 11--12 行对比有/无 \code{rewards.mean()} 时的梯度分布：减掉 Baseline 后，每次随机抽样算出来的梯度方向依然保持无偏均值，但抖动标准差（variance）会肉眼可见地暴降，让学习率可以放心放大而不训练发散。
 \end{tryit}
 
-\begin{experiment}[：真实运行对照——$k_1$ vs $k_3$ KL 估计精度，以及 Baseline 减方差实测]
-我们在标准 3 词表（参考分布 $p_{\text{ref}}=[0.50, 0.30, 0.20]$，策略分布 $q=[0.20, 0.50, 0.30]$，理论 $\KL=0.1938$）与含正向格式偏置的双动作环境中实跑 $10000$ 次采样与 $1000$ 轮微批，得到精确数值记录如下：
+\begin{experiment}[：真实运行对照——$k_1$ vs $k_3$ KL 估计精度、Baseline 减方差与序列级 IS ESS 坍缩实测]
+我们在标准 3 词表（参考分布 $p_{\text{ref}}=[0.50, 0.30, 0.20]$，策略分布 $q=[0.20, 0.50, 0.30]$，理论 $\KL=0.1938$）、含正向格式偏置的双动作环境，以及 16 条 4096 长度 CoT 轨迹（$\sigma=0.04$）上分别运行蒙特卡洛实验，得到精确数值记录如下：
 \begin{lstlisting}[language=bash]
 # 实验 A: 10,000 次蒙特卡洛单点采样估算 KL (真实解析值 = 0.1938)
 #   k1 估计量: mean = 0.1896 | std = 0.5602 | 单次最小估值 = -0.9163 (出现反直觉负 KL!)
@@ -279,8 +329,12 @@ print("有 Baseline (均值, 标准差):", grad_var(True))  # 均值期望理论
 #   无 Baseline (r 直接反传): Grad Mean = 0.1873 | Grad Variance = 2.9731
 #   有 Baseline (r - mean(r)): Grad Mean = 0.1832 | Grad Variance = 0.004661
 #   -> 期望保持无偏的同时, 梯度方差骤降 637.9 倍!
+
+# 实验 C: 序列级 IS 有效样本量坍缩 vs GSPO 几何平均 (N=16 条轨迹, T=4096, step sigma=0.04)
+#   原始 Sequence-level IS: ESS = 2.38 / 16 (仅 14.9% 有效!), 最大权重样本独霸 50.9% 梯度!
+#   GSPO 几何平均 Geo-Mean IS: ESS = 16.00 / 16 (100.0% 有效!), 单样本最大权重仅 6.3%
 \end{lstlisting}
-\textbf{实验结论}：（1）$k_3$ 在不引入任何偏差的前提下把单点 KL 标准差从 $0.560$ 压至 $0.197$（方差缩至 $1/8$），且彻底消灭负数 KL 警报；（2）一旦存在共同奖励基底，减均值 Baseline 能直接消除超过 $600\times$ 的梯度噪音。
+\textbf{实验结论}：（1）$k_3$ 在不引入任何偏差的前提下把单点 KL 方差缩至 $1/8$ 并彻底消灭负数警报；（2）减均值 Baseline 直接消除超过 $600\times$ 的梯度噪音；（3）4K 长文本下哪怕每词只有 $0.04$ 对数偏移，原始连乘 IS 也会让 $85\%$ 以上算力瞬间作废（$\text{ESS}=2.38/16$），必须用 token 级 Clip 或 GSPO 几何平均驯服方差。
 \end{experiment}
 
 \section{为什么用 Actor-Critic 而不是纯 Critic？}
@@ -311,6 +365,12 @@ print("有 Baseline (均值, 标准差):", grad_var(True))  # 均值期望理论
   \item \textbf{无法显式控制探索—利用与 KL 信任域}：纯 Critic 的 $\epsilon$-greedy 探索在自然语言词表上极其低效（随机选一个词直接破坏语法与推理链）；而 Actor 显式参数化连续策略 $\pi_\theta(y_t \mid s_t)$，既能通过温度/Softmax 维持语义连贯探索，又能直接施加 PPO Clipping 或 KL 惩罚保证平滑演化。
   \item \textbf{Actor-Critic 与 Critic-Free 的分工本质}：Actor-Critic 让 Actor 专职“怎么生成（可控采样与微调概率）”，Critic 专职“当前状态有多好（估计 $V_\phi(s_t)$ 计算 GAE 优势减方差）”。而当遇到纯结果奖励（RLVR）场景时，GRPO 发现“直接对同组 Prompt 采样 $G$ 次取平均奖励”就能充当无需参数学习的蒙特卡洛 Baseline，从而演进出 Critic-Free 的高效路线。
 \end{enumerate}
+
+\begin{sourcequote}[（神经网络 $Q$ 函数的不稳定性本源：Mnih et al., \emph{Nature}, 2015）]
+\emph{“Reinforcement learning is known to be unstable or even to diverge when a nonlinear function approximator such as a neural network is used to represent the action-value (also known as $Q$) function.”}
+
+\textbf{译注}：即便 2015 年 \emph{Nature} 封面级 DQN 论文也直言：一旦用深层神经网络去逼近纯 $Q$ 值表，训练天然容易剧烈震荡甚至发散（需依赖经验回放和慢更新目标网才勉强压住）。在大模型 $10^5$ 词表与上万 token 自回归序列下，直接用策略梯度（Actor）表达平滑概率分布是更天然稳健的选择。
+\end{sourcequote}
 
 \begin{agentic}
 \textbf{Agentic RL 中 Critic 价值的回归与采样成本约束}：在单轮数学推理中，Critic-Free（GRPO）表现极佳；但在多轮 Agentic RL（如 SWE-bench 代码修复、浏览器多步操作）中，环境交互成本高昂（每次工具执行耗时数秒至数分钟，很难对同一中间状态采样 $G=16$ 个平行沙箱分支），且奖励极度稀疏（往往只有最后第 30 轮才知道测试是否通过）。此时拥有 token/turn 级价值估计能力的 Actor-Critic（或轻量 Critic / Step-level PRM）能够通过 TD($\lambda$) 把终局奖惩精准回溯到具体的错误工具调用步骤，降低长程信用分配（Credit Assignment）方差。
@@ -376,7 +436,12 @@ print("有 Baseline (均值, 标准差):", grad_var(True))  # 均值期望理论
 \section*{延伸阅读}
 \addcontentsline{toc}{section}{延伸阅读}
 \begin{itemize}
-  \item R. S. Sutton, A. G. Barto. \textit{Reinforcement Learning: An Introduction} (2nd Edition). MIT Press, 2018. 第 13 章策略梯度与 Baseline 理论。
-  \item J. Schulman. \textit{Approximating KL Divergence}. \url{http://joschu.net/blog/kl-approx.html}（$k_1, k_2, k_3$ 无偏估计推导）。
-  \item Z. Shao et al. \textit{DeepSeekMath: Pushing the Limits of Mathematical Reasoning in Open Language Models}. arXiv:2402.03300, 2024.
+  \item \textbf{[Peer-Reviewed · Ann. Math. Stat. 1951]} S. Kullback, R. A. Leibler. \emph{On Information and Sufficiency}. \emph{The Annals of Mathematical Statistics}, 22(1):79--86, 1951.
+  \item \textbf{[Peer-Reviewed · IEEE T-SMC 1983]} A. G. Barto, R. S. Sutton, C. W. Anderson. \emph{Neuronlike adaptive elements that can solve difficult learning control problems} (Actor-Critic). \emph{IEEE Trans. Syst. Man Cybern.}, 1983.
+  \item \textbf{[Peer-Reviewed · Mach. Learn. 1992]} R. J. Williams. \emph{Simple Statistical Gradient-Following Algorithms for Connectionist Reinforcement Learning} (REINFORCE). \emph{Machine Learning}, 8:229--256, 1992.
+  \item \textbf{[Peer-Reviewed · NeurIPS 1999]} R. S. Sutton, D. McAllester, S. Singh, Y. Mansour. \emph{Policy Gradient Methods for Reinforcement Learning with Function Approximation}. NeurIPS, 1999.
+  \item \textbf{[Peer-Reviewed · Nature 2015]} V. Mnih et al. \emph{Human-level control through deep reinforcement learning}. \emph{Nature}, 518:529--533, 2015.
+  \item \textbf{[Classic Textbook · 2018]} R. S. Sutton, A. G. Barto. \emph{Reinforcement Learning: An Introduction} (2nd Edition). MIT Press, 2018.
+  \item \textbf{[Technical Note · 2020]} J. Schulman. \emph{Approximating KL Divergence}. \url{http://joschu.net/blog/kl-approx.html}.
+  \item \textbf{[Frontier Tech Report · 2024]} Z. Shao et al. \emph{DeepSeekMath: Pushing the Limits of Mathematical Reasoning in Open Language Models}. arXiv:2402.03300, 2024.
 \end{itemize}

@@ -69,6 +69,14 @@
 \end{itemize}
 \end{intuition}
 
+\begin{sourcequote}[（GAE 偏差-方差权衡与 GRPO 去 Critic 动机：Schulman et al., \emph{ICLR}, 2016；Shao et al., 2024）]
+\emph{“But while high variance necessitates using more samples, bias is more pernicious—even with an unlimited number of samples, bias can cause the algorithm to fail to converge... We propose a family of policy gradient estimators that significantly reduce variance while maintaining a tolerable level of bias.”} —— J. Schulman et al., \emph{ICLR} 2016
+
+\emph{“As the value function employed in PPO is typically another model of comparable size as the policy model, it brings a substantial memory and computational burden... we propose GRPO, which obviates the need for additional value function approximation.”} —— Z. Shao et al., \emph{DeepSeekMath} (2024)
+
+\textbf{译注}：GAE 用 $\lambda$ 折中偏差与方差奠定了 PPO 的根基；8 年后 DeepSeekMath（2024）指出在百亿/千亿 LLM 上另养同体量 Critic 太烧显存，遂以同题组采样均分代替 Critic。
+\end{sourcequote}
+
 \subsection{GRPO 中的组相对优势：为什么要减 Baseline，一定要除以 std 吗？}
 
 GRPO 彻底移除了庞大的 Critic 网络 $V_\phi$。针对同一个提示词 $x$，利用旧策略 $\pi_{\theta_{\text{old}}}$ 采样一组共 $G$ 个回答 $\{y^{(1)}, \dots, y^{(G)}\}$，拿到各自的终局奖励 $\{R_1, \dots, R_G\}$ 后，标准 GRPO 将第 $i$ 条回答内所有 token 的优势统一定义为组内 Z-score：
@@ -127,19 +135,7 @@ def compute_grpo_advantages(group_rewards, use_std=True):
 \section{PPO 是如何 Clip 的？为什么取 \code{min}？}
 \label{s2-01:sec-ppo-clip}
 
-记第 $t$ 个 token 的重要性采样比率为 $r_t(\theta) = \frac{\pi_\theta(y_t \mid x, y_{<t})}{\pi_{\theta_{\text{old}}}(y_t \mid x, y_{<t})}$。PPO（以及标准 GRPO）的截断代理目标函数（Clipped Surrogate Objective）为：
-\begin{keypoint}
-\[
-\mathcal{L}_{\text{PPO-Clip}}(\theta) = \E\left[ \min\Big( r_t(\theta)\hat{A}_t,\; \clip\big(r_t(\theta),\, 1-\epsilon,\, 1+\epsilon\big)\hat{A}_t \Big) \right]
-\]
-注意：优化器最大化该目标（或最小化其负值）。通常 $\epsilon \approx 0.2$。
-\end{keypoint}
-
-\subsection{四象限拆解：为什么必须取 \code{min}？}
-
-很多初学者会误以为“只要把 $r_t$ 直接写进 $\clip(r_t, 1-\epsilon, 1+\epsilon)\hat{A}_t$ 就行了，为什么要多此一举套一个 $\min$？”\textbf{答案的关键在于：只有套上 $\min$，才能构成真实回报的悲观下界（Pessimistic Lower Bound），做到“好动作别涨太猛，但若已经涨过头又被发现是坏动作时必须坚决打压回来”！}
-
-我们按 $\hat{A}_t$ 的符号和 $r_t$ 所在区间做完整的四象限分析（图~\ref{s2-01:fig-ppo-clip}）：
+先把目标公式放在一边，直接用图~\ref{s2-01:fig-ppo-clip} 看懂 PPO 安全栏杆的行为规律：左图看“好动作（$\hat{A}_t>0$）”——概率比 $r_t$ 一旦涨破 $1.2$ 栏杆立刻变平封顶；右图看“坏动作（$\hat{A}_t<0$）”——当它居然逆势偷涨过 $1.2$ 时非但没有变平，反而保留完整陡坡猛力把它拉下来！
 
 \begin{figure}[htbp]
 \centering
@@ -178,7 +174,30 @@ def compute_grpo_advantages(group_rewards, use_std=True):
 \label{s2-01:fig-ppo-clip}
 \end{figure}
 
-\begin{center}
+记第 $t$ 个 token 的重要性采样比率为 $r_t(\theta) = \frac{\pi_\theta(y_t \mid x, y_{<t})}{\pi_{\theta_{\text{old}}}(y_t \mid x, y_{<t})}$。PPO（以及标准 GRPO）的截断代理目标函数（Clipped Surrogate Objective）为：
+\begin{keypoint}
+\[
+\mathcal{L}_{\text{PPO-Clip}}(\theta) = \E\left[ \min\Big( r_t(\theta)\hat{A}_t,\; \clip\big(r_t(\theta),\, 1-\epsilon,\, 1+\epsilon\big)\hat{A}_t \Big) \right]
+\]
+注意：优化器最大化该目标（或最小化其负值）。通常 $\epsilon \approx 0.2$。
+\end{keypoint}
+
+\begin{sourcequote}[（PPO 悲观下界原初表述：Schulman et al., 2017）]
+\emph{“Finally, we take the minimum of the clipped and unclipped objective, so the final objective is a lower bound (i.e., a pessimistic bound) on the unclipped objective. With this scheme, we only ignore the change in probability ratio when it would make the objective improve, and we still include it when it makes the objective worse.”}
+
+\textbf{译注}：Schulman 在 PPO 原论文用一句话说清了取 $\min$ 的精髓——只忽略“继续让目标更好”的越界变化（防贪心猛踩油门），永远保留“让目标变差”时的反向修正梯度！
+\end{sourcequote}
+
+\subsection{四象限拆解：为什么必须取 \code{min}？}
+
+很多初学者会误以为“只要把 $r_t$ 直接写进 $\clip(r_t, 1-\epsilon, 1+\epsilon)\hat{A}_t$ 就行了，为什么要多此一举套一个 $\min$？”\textbf{答案的关键在于：只有套上 $\min$，才能构成真实回报的悲观下界（Pessimistic Lower Bound），做到“好动作别涨太猛，但若已经涨过头又被发现是坏动作时必须坚决打压回来”！}
+
+表~\ref{s2-01:tab-clip-quad} 按 $\hat{A}_t$ 的符号和 $r_t$ 所在区间对应图~\ref{s2-01:fig-ppo-clip} 做出完整四象限解析：
+
+\begin{table}[htbp]
+\centering
+\caption{PPO 取 $\min$ 的四象限完整数学行为对照表}
+\label{s2-01:tab-clip-quad}
 \small
 \begin{tabularx}{\textwidth}{c l l l X}
 \toprule
@@ -190,7 +209,7 @@ $\hat{A}_t < 0$ & $r_t < 1-\epsilon$ & $r_t \hat{A}$（负得少） & $(1-\epsil
 $\hat{A}_t < 0$ & $r_t > 1+\epsilon$ & $r_t \hat{A}$（负得多） & $(1+\epsilon)\hat{A}$（负得少） & 选中 $r_t\hat{A}$！坏动作反而变大，$\min$ \textbf{绝不裁剪}，强力梯度将其打压回去 \\
 \bottomrule
 \end{tabularx}
-\end{center}
+\end{table}
 
 如果不小心去掉了 $\min$、只保留 $\clip(r_t)\hat{A}_t$：在 $\hat{A}_t > 0$ 且 $r_t < 1-\epsilon$（或 $\hat{A}_t < 0$ 且 $r_t > 1+\epsilon$）时，一旦模型在多步更新中偏离到错误一侧，梯度反而被卡死为 0，模型永远无法自我纠正！
 
@@ -215,6 +234,21 @@ $\hat{A}_t < 0$ & $r_t > 1+\epsilon$ & $r_t \hat{A}$（负得多） & $(1+\epsil
 
 \section{GRPO 中的 KL 散度：作用、计算与 DAPO/GSPO 为何去掉它}
 \label{s2-01:sec-kl}
+
+先看图~\ref{s2-01:fig-kl-anchor-vs-freedom}，一秒看懂“KL 安全绳”从早年必备护栏到现代 RLVR 主动松绑的两面性：当裁判是个容易被文字游戏哄骗的神经网络（RLHF）时，必须死死拴住 $\pi_{\text{ref}}$；而当裁判变成了零作弊空间的数学/单测沙箱（RLVR）且模型急需从 300 字进化成 16,000 字长思考时，死拴老起点的安全绳反而成了紧箍咒。
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[
+  blk/.style={draw, rounded corners, fill=#1, minimum width=5.6cm, minimum height=1.55cm, align=left, text width=5.35cm, font=\scriptsize},
+  >=Stealth]
+  \node[blk=orange!10] (rlhf) at (0, 0) {\textbf{情景 1：早期 RLHF 必须加 KL（$\beta > 0$）}\\裁判是软神经网络 RM，不加 $\KL(\pi_\theta\parallel\pi_{\text{ref}})$\\模型会迅速滑向乱码幻觉以骗取高分};
+  \node[blk=green!10] (rlvr) at (6.3, 0) {\textbf{情景 2：现代 RLVR (DAPO/GSPO) 设为 $\beta = 0$}\\1) 验证脚本硬判分防作弊; 2) 需远超 300 字底座长考;\\3) 局域 Clip 足够稳; 4) 省掉整套 Ref 显存与前向!};
+  \draw[->, thick] (rlhf.east) -- (rlvr.west);
+\end{tikzpicture}
+\caption{GRPO 中 KL 散度的角色演进：从 RLHF 防 Reward Hacking 的必配安全绳，到可验证推理下为了突破长度上限与省显存的主动移除}
+\label{s2-01:fig-kl-anchor-vs-freedom}
+\end{figure}
 
 \subsection{为什么加 KL，以及在 GRPO 中怎么算？}
 
@@ -399,7 +433,12 @@ def grpo_loss(new_logp, old_logp, ref_logp, adv, loss_mask,
 \section*{延伸阅读}
 \addcontentsline{toc}{section}{延伸阅读}
 \begin{itemize}
-  \item J. Schulman et al. \textit{Proximal Policy Optimization Algorithms}. arXiv:1707.06347, 2017.
-  \item Z. Liu et al. \textit{Understanding R1-Zero-Like Training: A Critical Perspective} (Dr.GRPO). arXiv:2503.20783, 2025.
-  \item Q. Yu et al. \textit{DAPO: An Open-Source LLM Reinforcement Learning System at Scale}. arXiv:2503.14476, 2025.
+  \item \textbf{[Peer-Reviewed · Mach. Learn. 1992]} R. J. Williams. \emph{Simple Statistical Gradient-Following Algorithms for Connectionist Reinforcement Learning}. \emph{Machine Learning}, 8:229--256, 1992.
+  \item \textbf{[Peer-Reviewed · ICLR 2016]} J. Schulman, P. Moritz, S. Levine, M. Jordan, P. Abbeel. \emph{High-Dimensional Continuous Control Using Generalized Advantage Estimation} (GAE). ICLR, 2016 (arXiv:1506.02438).
+  \item \textbf{[Peer-Reviewed · NeurIPS 2020]} N. Stiennon et al. \emph{Learning to summarize from human feedback}. NeurIPS, 2020.
+  \item \textbf{[Peer-Reviewed · ACL 2024]} A. Ahmadian et al. \emph{Back to Basics: Revisiting REINFORCE Style Optimization for Learning from Human Feedback in LLMs} (RLOO). ACL, 2024.
+  \item \textbf{[Peer-Reviewed · NeurIPS 2025]} Q. Yu et al. \emph{DAPO: An Open-Source LLM Reinforcement Learning System at Scale}. NeurIPS, 2025 (arXiv:2503.14476).
+  \item \textbf{[Classic Preprint · 2017]} J. Schulman et al. \emph{Proximal Policy Optimization Algorithms} (PPO). arXiv:1707.06347, 2017.
+  \item \textbf{[Landmark Tech Report · 2024]} Z. Shao et al. \emph{DeepSeekMath: Pushing the Limits of Mathematical Reasoning in Open Language Models} (GRPO). arXiv:2402.03300, 2024.
+  \item \textbf{[Frontier Tech Report · 2025]} Z. Liu et al. \emph{Understanding R1-Zero-Like Training: A Critical Perspective} (Dr.GRPO). arXiv:2503.20783, 2025.
 \end{itemize}

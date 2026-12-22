@@ -76,6 +76,17 @@
 
 3.  <strong>异构资源黄金配比受阻（Rigid Hardware Ratio）</strong>：同步共卡强制要求用完全一样的 8 卡集群兼职高算力重反传和高 KV 显存推理；解耦异步后，可以用性价比高的大显存推理卡池（如 H20 / 量化 FP8 池）专门扩充 Rollout 吞吐，后端仅保留少量高互联 H100/B200 专用作 Megatron Trainer！
 
+{% hint style="info" %}
+**同行评审文献原文摘录：Espeholt et al. (<em>ICML</em>, 2018, IMPALA 异步 Actor-Learner 先驱)**
+
+<strong>原文摘录：</strong>
+\begin{quote}\small\itshape
+``Unlike the popular A3C-based agents, in which workers communicate gradients with respect to the parameters of the policy to a central parameter server, IMPALA actors communicate trajectories of experience (sequences of states, actions, and rewards) to a centralised learner... We achieve stable learning at high throughput by combining decoupled acting and learning with a novel off-policy correction method called V-trace.''
+\end{quote}
+<strong>核心中文意译：</strong>现代大模型异步 RL（如 AReaL、slime、OpenRLHF Async）的工程总纲早在 ICML 2018 的 IMPALA 中即已奠基：不再由采样器跨网回传昂贵梯度，而是彻底拆成“Actor 只管满速吐出轨迹放入队列 $$\to$$ Learner 专注从队列消费轨迹做离线纠偏更新”的两端生产者—消费者流水线。
+
+{% endhint %}
+
 ## 流派大碰撞：Partial Rollout 换权重时，老 KV Cache 到底留不留？
 
 这是一道精准检验是否读过前沿异步 RL 架构设计与源码的深水区高频题！答案并不唯一，业界事实上存在<strong>截然对立的两大技术流派（图 13.2）</strong>：
@@ -100,7 +111,13 @@
 
 ## 给异步装上时速表：Full Async Staleness 怎么量、控制在多少最稳？
 
-放开全异步解耦后，推理侧生产轨迹所用的策略版本号 $$v_{\text{rollout}}$$ 必然落后于训练侧即将消费该样本时的策略版本号 $$v_{\text{train}}$$——两者的代差即是 <strong>Staleness（策略陈旧度）</strong>。如何科学观测并把控这个指标，是异步 RL 不翻车的核心舵盘。
+放开全异步解耦后，推理侧生产轨迹所用的策略版本号 $$v_{\text{rollout}}$$ 必然落后于训练侧即将消费该样本时的策略版本号 $$v_{\text{train}}$$——两者的代差即是 <strong>Staleness（策略陈旧度）</strong>。先通过图 13.3 直观掌握同一条跨版本长序列怎样按 Token 加权记龄，以及为什么必须为异步缓冲池安装“限流刹车 + 超期销毁阀”：
+
+![](assets/s5-03-async-longtail-3.svg)
+
+*图 13.3　跨版本 Partial Rollout 的 Token 加权陈旧度核算与有界队列背压防雪崩对比*
+
+如何科学观测并把控这个指标，是异步 RL 不翻车的核心舵盘。
 
 ### Staleness 的工程观测指标怎么看？
 
@@ -138,6 +155,17 @@ $$
 | <strong>无界异步 / 重度长尾</strong> | $$5 \sim 10+$$ 步 | <strong>$$15 \sim 30+$$ 步（甚至更高）</strong> | 裸 GRPO 会迅速 Collapse；必须联合开启 <strong>DeepSeek-V3.2 离策略负样本屏蔽 + IcePop/MIS + 激进超时丢弃过老轨迹</strong> |
 
 {% hint style="info" %}
+**同行评审文献原文摘录：Fu et al. (<em>NeurIPS</em>, 2025, AReaL 全异步系统)**
+
+<strong>原文摘录：</strong>
+\begin{quote}\small\itshape
+``We present AReaL, a fully asynchronous RL system that completely decouples generation from training... balances the workload of rollout and training workers to control data staleness, and adopts a staleness-aware PPO variant to better handle outdated training samples.''
+\end{quote}
+<strong>核心中文意译：</strong>全异步绝非把 Rollout 和 Trainer 各自撒手狂奔就完事，AReaL 论文用一句话道破稳态天机：系统侧通过动态配比与排队限流把样本滞后锁在安全带内，算法侧再配以陈旧度感知（Decoupled）PPO 兜底消化可控的策略微差。
+
+{% endhint %}
+
+{% hint style="info" %}
 **Agentic RL 场景差异**
 
 Agentic RL 的全异步 Staleness 往往呈现出比单轮推理更大的<strong>方差拖尾（High Tail Variance）</strong>：假设外围云容器故障导致某条代码修复轨迹在外部耗时 4 分钟才走完 15 轮返回 Data Buffer，此时后端 Trainer 可能已经更新完 20 步权重（$$\tau = 20$$）。若直接塞进标准反向传播里，那条过时的“20 步前的失败教训”反而会把已经改好毛病的新策略猛推回坑里！因此在 Agentic 异步调度中通常实行 <strong>“硬性陈旧过期丢弃策略（Stale Expiry Drop）”</strong>——只要单条轨迹在进训练批次时 $$\tau_i > \eta_{\max}$$（比如 $$>8$$ 步）或权重版本跨度过大，直接弃用丢弃，绝不省这点已经过期的采样成本而毒害主干参数。
@@ -145,7 +173,7 @@ Agentic RL 的全异步 Staleness 往往呈现出比单轮推理更大的<strong
 {% endhint %}
 
 {% hint style="success" %}
-**动手试试：30 行 Python 模拟“长尾木桶效应”vs APRIL 过采样与 Token 加权陈旧度**
+**动手试试：实验 A —— 30 行 Python 模拟“长尾木桶效应”vs APRIL 过采样与 Token 加权陈旧度**
 
 这段纯标准库仿真脚本无需 GPU 即可在本地复现 Sync 同步等待、APRIL（$$M=48$$ 过采样收前 $$N=32$$ 并 `/abort`）以及跨版本 Partial Rollout 的精确平均陈旧度：
 
@@ -183,13 +211,47 @@ print(f"Partial Rollout Token-Weighted Staleness = {tau_bar:.1f} steps")
 {% endhint %}
 
 {% hint style="success" %}
-**对照实验与结果实证：重尾 500 批次蒙特卡洛仿真实测 + AReaL 异步吞吐基准**
+**动手试试：实验 B —— 异步缓冲池“无界队列雪崩” vs “有界背压 + 超期丢弃”**
 
-执行上面脚本 500 批次模拟，并与 AReaL（arXiv:2505.24298, 2025）在大规模长推理集群上的实测表现对照：
+只要推理机池比训练机快 $$35\%$$ 且存在 $$10\%$$ 的慢沙盒迟到轨迹，下面 20 行仿真演示为什么无约束异步队列会在 200 步内失控，而 AReaL 式背压限流如何把陈旧度牢牢摁回甜点 $$[1.5, 4.0]$$：
+
+```python
+import random
+
+def sim_async_queue(max_lag_bound=None, steps=200, prod_rate=1.35, tail_prob=0.10, seed=11):
+    r = random.Random(seed)
+    queue, lags, dropped = [], [], 0
+    for v_train in range(1, steps + 1):
+        for _ in range(2 if r.random() < (prod_rate - 1.0) else 1):
+            birth = max(0, v_train - r.randint(10, 18)) if r.random() < tail_prob else v_train - 1
+            queue.append(birth)
+        if max_lag_bound is not None:
+            fresh = [b for b in queue if (v_train - b) <= max_lag_bound]
+            dropped += len(queue) - len(fresh)                 # 丢弃过老过期垃圾样本!
+            queue = fresh[-max_lag_bound:] if len(fresh) > max_lag_bound else fresh
+        if queue:
+            lags.append(v_train - queue.pop(0))
+    return sum(lags) / len(lags), max(lags), sum(1 for x in lags if x > 8), dropped
+
+for name, bound in [("Unbounded Async FIFO", None), ("Bounded Backpressure (cap=4)", 4)]:
+    m, mx, over8, drp = sim_async_queue(bound)
+    print(f"{name:28s}: mean_tau={m:.2f}, max={mx}, over_8={over8}/200, expired_drop={drp}")
+```
+
+<strong>代码逐行拆解</strong>：第 7–9 行模拟 Rollout 池以 $$1.35\times$$ 略高于 Trainer 的吞吐供货（含 $$10\%$$ 拖尾延迟 $$10\sim 18$$ 步返回的慢沙盒样本）；第 10–13 行开启有界背压过滤：一面立刻作废滞后超过上限的僵尸轨迹，一面把缓冲池积压深度锁死在 `max_lag_bound=4`（背压反向限流）。
+
+{% endhint %}
+
+{% hint style="success" %}
+**对照实验与结果实证：重尾 500 批次、队列背压实测 + AReaL 异步吞吐基准**
+
+执行实验 A 与实验 B 脚本，并与 AReaL（NeurIPS 2025, arXiv:2505.24298）在大规模长推理集群上的实测表现对照：
 
   - <strong>实验一（500 Batch 长尾停顿实测，$$G=32, p_{\text{tail}}=5\%$$）</strong>：即便单条踩中慢箭概率区区 $$5\%$$，在同步共卡模式下竟有 <strong>$$\mathbf{403/500}$$ 个批次（$$\mathbf{80.6\%}$$）被至少一条长尾拖入慢车道！</strong> 同步批均耗时高达 <strong>$$\mathbf{83.8\text{ s}}$$</strong>；而开启 APRIL 过采样（$$M=48 \to 32$$ 截断）后，批均耗时陡降至 <strong>$$\mathbf{9.4\text{ s}}$$</strong>——<strong>单看排空气泡即实现 $$\mathbf{8.88\times}$$ 墙钟提速！</strong> 同时 1000 词跨版本 Partial Rollout 序列实算得 $$\bar{\tau}_{\text{token}} = \mathbf{3.0\text{ 步}}$$，稳稳落在安全区内。
 
-  - <strong>实验二（工业全异步吞吐与 Staleness 稳态边界，AReaL 2025）</strong>：在数学推理（Qwen-32B 等 32K CoT）多机集群实测中，AReaL 通过“全异步双池 + 丢弃旧 KV 后 Re-prefill + Decoupled PPO”达成同步基线 <strong>$$\sim \mathbf{2.77\times}$$ 端到端有效训练吞吐</strong>；在 $$\bar{\tau}_{\text{token}} \in [1.5, 4.0]$$（队列背压限流 $$\eta_{\max} \le 8$$）区间内与纯同步系统保持几乎无损的样本效率对齐，而当放开限流导致 $$\tau > 10$$ 时，裸 GRPO 极易触发性能滑坡。
+  - <strong>实验二（异步队积压失控 vs 有界背压限流 200 步实测）</strong>：当生产流速略高于消费仅 $$35\%$$ 时，无界 FIFO 队列迅速发生滞后雪崩，实测 <strong>$$\bar{\tau} = \mathbf{28.52}$$ 步，最高滞后飙至 $$\mathbf{65}$$ 步</strong>，高达 <strong>$$\mathbf{170/200}$$ 个训练步</strong>都踩在超危线 $$>8$$ 步之上；接入 `cap=4` 背压限流并主动丢弃 26 条严重过期慢样本后，均滞后立刻收敛至 <strong>$$\bar{\tau} = \mathbf{3.06}$$ 步</strong>（精准锚定 $$[1.5, 4.0]$$ 甜点！），最大滞后被锁死在 <strong>$$\mathbf{4}$$ 步</strong>，超过 8 步危险线次数清零为 <strong>$$\mathbf{0/200}$$</strong>！
+
+  - <strong>实验三（工业全异步吞吐与 Staleness 稳态边界，AReaL 2025）</strong>：在数学推理（Qwen-32B 等 32K CoT）多机集群实测中，AReaL 通过“全异步双池 + 丢弃旧 KV 后 Re-prefill + Decoupled PPO”达成同步基线 <strong>$$\sim \mathbf{2.77\times}$$ 端到端有效训练吞吐</strong>；在 $$\bar{\tau}_{\text{token}} \in [1.5, 4.0]$$（队列背压限流 $$\eta_{\max} \le 8$$）区间内与纯同步系统保持几乎无损的样本效率对齐，而当放开限流导致 $$\tau > 10$$ 时，裸 GRPO 极易触发性能滑坡。
 
 {% endhint %}
 
@@ -236,8 +298,16 @@ print(f"Partial Rollout Token-Weighted Staleness = {tau_bar:.1f} steps")
 
 ## 延伸阅读
 
-  - Fu, W., et al. (Ant InclusionAI / Tsinghua). <em>AReaL: A Large-Scale Asynchronous Reinforcement Learning System for Language Reasoning</em>. arXiv:2505.24298, 2025.
+  - <strong>[Peer-Reviewed · 异步 RL 鼻祖]</strong> Espeholt, L., et al. <em>IMPALA: Scalable Distributed Deep-RL with Importance Weighted Actor-Learner Architectures</em>. ICML, 2018.
 
-  - Piche, A., et al. <em>PipelineRL: Faster On-Policy Reinforcement Learning for Long Sequence Generation</em>. 2025.
+  - <strong>[Peer-Reviewed · 分布式中心学习]</strong> Kapturowski, S., et al. <em>SEED RL: Scalable and Efficient Deep-RL with Accelerated Central Inference</em>. ICLR, 2020.
 
-  - Kimi Team. <em>Kimi k1.5: Scaling Reinforcement Learning with LLMs (Partial Rollouts)</em>. arXiv:2501.12599, 2025.
+  - <strong>[开源单步异步架构]</strong> Hu, J., et al. <em>OpenRLHF: An Easy-to-Use, Scalable and High-Performance RLHF Framework</em>. arXiv:2405.11143, 2024.
+
+  - <strong>[Partial Rollout 截断]</strong> Kimi Team. <em>Kimi k1.5: Scaling Reinforcement Learning with LLMs (Partial Rollouts)</em>. arXiv:2501.12599, 2025.
+
+  - <strong>[Peer-Reviewed · 混合控制器]</strong> Sheng, G., et al. <em>HybridFlow: A Flexible and Efficient RLHF Framework</em>. EuroSys, 2025.
+
+  - <strong>[Peer-Reviewed · 全异步推理强化]</strong> Fu, W., et al. <em>AReaL: A Large-Scale Asynchronous Reinforcement Learning System for Language Reasoning</em>. NeurIPS, 2025 (arXiv:2505.24298).
+
+  - <strong>[在途权重热更新]</strong> Piche, A., et al. <em>PipelineRL: Faster On-Policy Reinforcement Learning for Long Sequence Generation</em>. 2025.

@@ -64,6 +64,18 @@
 
 简言之，\textbf{AReaL 像一位宏观流式分布式系统架构师}——用完全打破同步边界、结合算法创新（Decoupled PPO）强行消化多步异步误差的方式彻底抹平一切等待气泡；而 \textbf{slime 则像一位深耕 SGLang 与 Megatron 底层指令集的硬核性能极客}——围绕 SGLang RadixAttention、Tensor-Bucket CUDA IPC、\code{sgl-router} 和 APRIL 过采样把单卡极限、千亿 MoE 训推对齐以及 Agentic TITO 多轮管道擦亮到极致！
 
+\begin{sourcequote}[：Sheng et al. (\emph{EuroSys}, 2025, HybridFlow) \& Fu et al. (\emph{NeurIPS}, 2025, AReaL)]
+\textbf{原文摘录 1（EuroSys 2025，混合控制器范式）：}
+\begin{quote}\small\itshape
+``Traditional RL frameworks execute the dataflow using a single controller to instruct both intra-node computation and inter-node communication... We propose HybridFlow, which combines single-controller and multi-controller paradigms in a hybrid manner to enable flexible representation and efficient execution of the RLHF dataflow.''
+\end{quote}
+\textbf{原文摘录 2（NeurIPS 2025，AReaL 全异步解耦与 Chen 氏陈旧度控制）：}
+\begin{quote}\small\itshape
+``We present AReaL, a fully asynchronous RL system that completely decouples generation from training... balances the workload of rollout and training workers to control data staleness, and adopts a staleness-aware PPO variant to better handle outdated training samples.''
+\end{quote}
+\textbf{核心中文意译：}现代开源 RL 系统沿着控制流进化出清晰脉络：HybridFlow（VeRL）以单/多控制器混合打破旧单控瓶颈，slime 围绕 Ray 控制面把 SGLang 与 Megatron 工业算子焊成毫秒级分桶闭环，而 AReaL 进一步拆掉同步时间栅栏以流水双池把长尾消除到底。
+\end{sourcequote}
+
 \section{全链路显微镜：slime 数据流、Megatron 深度耦合与 Loss 实现}
 \label{s6-01:sec-slime-internals}
 
@@ -142,8 +154,8 @@
 \end{enumerate}
 \end{agentic}
 
-\begin{tryit}[：TITO 防漂移对比脚本 + 典型 \code{slime} 分离式 MoE Agentic RL 核心启动参数]
-下面第一段纯 Python 最小演示把 Agent 工具踩坑现场搬进代码（看“字符串往返编码”如何把 `[312, 198]` 合并歪成 `[312, 8842]`），第二段则是完整的 \code{slime} 分离异步 MoE 启动命令：
+\begin{tryit}[：实验 A —— TITO 防边界漂移脚本 + \code{slime} 分离式异步启动模板]
+下面纯 Python 最小演示把 Agent 工具踩坑现场搬进代码（看“字符串往返编码”如何把 `[312, 198]` 合并歪成 `[312, 8842]`），随后附上完整的 \code{slime} 分离异步 MoE 启动命令：
 \begin{lstlisting}[language=Python]
 import re
 
@@ -168,19 +180,40 @@ print(f"Naive重编码={naive_ids} (len={len(naive_ids)} 长度错位!) vs TITO=
 #   --rollout-num-gpus 32 --colocate false \          # 独立 32 卡 SGLang 推理池水平扩容
 #   --tensor-model-parallel-size 4 --expert-model-parallel-size 8 \
 #   --pipeline-model-parallel-size 2 --context-parallel-size 2 \
-#   --advantage-estimator grpo \
-#   --use-tis --tis-clip 2.0 \                        # 挂载 rollout_logprobs 训推纠偏
+#   --advantage-estimator grpo --use-tis --tis-clip 2.0 \
 #   --over-sampling-batch-size 64 --rollout-batch-size 32 \ # APRIL 过采样主动中止长尾
 #   --custom-generate-function-path agent_tito_loop.generate_with_sandbox
 \end{lstlisting}
-\textbf{代码逐行拆解}：第 14 行还原了多轮 Agent 最致命的 Bug——原本第 1 轮占 2 个 Token 的 \code{[312, 198]}，一经“\code{decode()} 回文本拼后缀再 \code{encode()}”就会把末尾换行与工具前导空格吞并成新词 \code{8842}；第 15 行 \code{tito\_ids = gen\_ids + toy\_bpe\_encode(tool\_prefix)} 原样封存第 1 轮整数 ID 及其 \code{loss\_mask=1}、\code{rollout\_logprobs} 索引；第 19--26 行启动参数中，\code{--colocate false} 打开训推物理分离池，\code{--over-sampling-batch-size 64 --rollout-batch-size 32} 开启 2 倍过采样 APRIL，而 \code{--use-tis} 自动把 SGLang 发回的推理真值对数概率接进 Megatron 损失函数。
+\textbf{代码逐行拆解}：第 14 行还原了多轮 Agent 最致命的 Bug——原本第 1 轮占 2 个 Token 的 \code{[312, 198]}，一经“\code{decode()} 回文本拼后缀再 \code{encode()}”就会把末尾换行与工具前导空格吞并成新词 \code{8842}；第 15 行 \code{tito\_ids} 原样封存第 1 轮整数 ID 及其 \code{loss\_mask=1}、\code{rollout\_logprobs} 索引；第 19--26 行以 \code{--colocate false} 打开物理分离池并启用 APRIL 与 TIS。
 \end{tryit}
 
-\begin{experiment}[：TITO 零错位验证与 AReaL / slime 系统工程权衡实证]
-执行上述 TITO 最小验证脚本，并与 \code{slime} / \code{AReaL} 开源生产实测表现对比：
+\begin{tryit}[：实验 B —— Megatron 8-Rank DP 变长轨迹负载均衡（朴素切分 vs 启发式均衡打包）]
+在 Data Buffer 把 64 条长短悬殊（25\% 长推理 8k--16k vs 75\% 短响应 400--2200 tokens）的序列派发给 Megatron 8 个 DP Rank 时，下面 15 行脚本验证均衡分桶（LPT/Karmarkar-Karp 思想）如何一举抹平反向同步等待：
+\begin{lstlisting}[language=Python]
+import random
+
+rng = random.Random(2026)
+samples = [rng.randint(8000, 16000) if rng.random() < 0.25 else rng.randint(400, 2200) for _ in range(64)]
+dp = 8
+naive_bins = [sum(samples[i*8:(i+1)*8]) for i in range(dp)]      # 朴素顺序每卡分 8 条
+
+bal_bins = [0] * dp
+for s in sorted(samples, reverse=True):                          # LPT/KK 负载均衡分配到最轻 Rank!
+    bal_bins[min(range(dp), key=lambda k: bal_bins[k])] += s
+
+mean_tok = sum(samples) / dp
+print(f"Naive max={max(naive_bins)} min={min(naive_bins)} -> barrier_idle={(max(naive_bins)-mean_tok)/max(naive_bins)*100:.1f}%")
+print(f"Balanced max={max(bal_bins)} min={min(bal_bins)} -> barrier_idle={(max(bal_bins)-mean_tok)/max(bal_bins)*100:.1f}%")
+\end{lstlisting}
+\textbf{代码逐行拆解}：第 6 行按生成抵达顺序直接平均分给 8 张卡；第 8--10 行按从长到短优先把最长样本塞给当前负载最轻的 Rank（与 \code{slime} Data Buffer 在 Megatron 分派前的 Karmarkar-Karp / 均衡打包同源）。
+\end{tryit}
+
+\begin{experiment}[：TITO 零错位、DP 均衡打包降气泡与 AReaL / slime 系统实效对比]
+运行实验 A、B 脚本，并与 \code{slime} / \code{AReaL} 开源生产实测表现对比：
 \begin{itemize}
-  \item \textbf{实验一（BPE 往返重分词边界撕裂实测）}：输入第 1 轮真实采样序列 \code{gen\_ids = [312, 198]}（2 个概率记录）拼接工具前导空格 \code{" "}：传统字符串重编码产出 \textbf{\code{naive\_ids = [312, 8842]}（总长仅 $\mathbf{2 \neq 3}$！）}，直接导致后续全部 Token 索引前移错位、无法匹配 \code{rollout\_logprobs} 且使 SGLang Radix 前缀失效重算；而 \textbf{\code{TITO} 严格产出 \code{[312, 198, 220]}（总长 3）}，前 2 位与推理 KV 树和行为概率实现 \textbf{100\% 比特级对齐}，新增工具位 \code{220} 精准打上 \code{loss\_mask=0}。
-  \item \textbf{实验二（系统形态工程实效对照）}：\code{slime} 借助扁平张量桶 + CUDA IPC 将几十 GB Megatron 参数向共卡 SGLang 的同步开销压缩进 \textbf{百毫秒至 1 秒量级}，并在 15--30 轮代码 Agent 任务下借助 \code{sgl-router} 粘性路由与 RadixAttention 保留 $85\%+$ 历史前缀 KV 复用；\code{AReaL} 则在无固定栅栏的纯长思考 CoT 任务中借助 Interruptible Partial Rollout 实现接近 $\mathbf{2.77\times}$ 的异步集群加速比。
+  \item \textbf{实验一（BPE 往返重分词边界撕裂实测）}：输入第 1 轮真实采样序列 \code{gen\_ids = [312, 198]}（2 个概率记录）拼接工具前导空格 \code{" "}：传统字符串重编码产出 \textbf{\code{naive\_ids = [312, 8842]}（总长仅 $\mathbf{2 \neq 3}$！）}，直接导致后续全部 Token 索引前移错位、无法匹配 \code{rollout\_logprobs} 且使 SGLang Radix 前缀失效重算；而 \textbf{\code{TITO} 严格产出 \code{[312, 198, 220]}（总长 3）}，前 2 位与推理 KV 树和行为概率实现 \textbf{100\% 比特级对齐}。
+  \item \textbf{实验二（8-Rank DP Sequence Packing 负载均衡实测，$64$ 条混合序列均载 \code{23,603 toks}）}：朴素按到达顺序切块导致最重 Rank 暴食 \textbf{45,540 tokens} 而最轻卡仅 \textbf{9,176 tokens}（极差 $\mathbf{1.93\times}$），拖累全组反向同步栅栏损失 \textbf{$\mathbf{48.2\%}$} 有效算力；换用均衡分桶后，8 张卡全部紧锁在 \textbf{\code{[23,380, 23,933]}} 之间（极差仅 $\mathbf{1.01\times}$），DP 反向空转浪费从 $48.2\%$ 断崖跌至 \textbf{$\mathbf{1.4\%}$！}
+  \item \textbf{实验三（系统形态工程实效对照）}：\code{slime} 借助扁平张量桶 + CUDA IPC 将几十 GB Megatron 参数向共卡 SGLang 的同步开销压缩进 \textbf{百毫秒至 1 秒量级}，并在 15--30 轮代码 Agent 任务下借助 \code{sgl-router} 粘性路由与 RadixAttention 保留 $85\%+$ 历史前缀 KV 复用；\code{AReaL} 则在无固定栅栏的纯长思考 CoT 任务中借助 Interruptible Partial Rollout 实现接近 $\mathbf{2.77\times}$ 的异步集群加速比。
 \end{itemize}
 \end{experiment}
 
@@ -217,6 +250,11 @@ print(f"Naive重编码={naive_ids} (len={len(naive_ids)} 长度错位!) vs TITO=
 \section*{延伸阅读}
 \addcontentsline{toc}{section}{延伸阅读}
 \begin{itemize}
-  \item THUDM / Zhipu. \emph{slime: An LLM Post-Training Framework for RL Scaling (SGLang + Megatron-LM)}. GitHub Documentation, 2025--2026.
-  \item Fu, W., et al. \emph{AReaL: A Large-Scale Asynchronous Reinforcement Learning System for Language Reasoning}. arXiv:2505.24298, 2025.
+  \item \textbf{[Peer-Reviewed · 异步 Actor-Learner 先驱]} Espeholt, L., et al. \emph{IMPALA: Scalable Distributed Deep-RL with Importance Weighted Actor-Learner Architectures}. ICML, 2018.
+  \item \textbf{[大规模张量与流水并行]} Shoeybi, M., et al. \emph{Megatron-LM: Training Multi-Billion Parameter Language Models Using Model Parallelism}. arXiv:1909.08053, 2019.
+  \item \textbf{[Peer-Reviewed · Radix 前缀引擎]} Zheng, L., et al. \emph{SGLang: Efficient Execution of Structured Language Model Programs}. NeurIPS, 2024.
+  \item \textbf{[Peer-Reviewed · 混合控制器架构]} Sheng, G., et al. \emph{HybridFlow: A Flexible and Efficient RLHF Framework (VeRL)}. EuroSys, 2025.
+  \item \textbf{[Partial Rollout 规范]} Kimi Team. \emph{Kimi k1.5: Scaling Reinforcement Learning with LLMs (APRIL / Partial Rollouts)}. arXiv:2501.12599, 2025.
+  \item \textbf{[Peer-Reviewed · 全异步 RL 架构]} Fu, W., et al. \emph{AReaL: A Large-Scale Asynchronous Reinforcement Learning System for Language Reasoning}. NeurIPS, 2025 (arXiv:2505.24298).
+  \item \textbf{[垂直 MoE / TITO 开源引擎]} THUDM / Zhipu. \emph{slime: An LLM Post-Training Framework for RL Scaling (SGLang + Megatron-LM)}. GitHub Documentation, 2025--2026.
 \end{itemize}

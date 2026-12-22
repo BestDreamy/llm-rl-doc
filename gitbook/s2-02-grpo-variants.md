@@ -54,6 +54,15 @@
 
 <strong>DAPO 的缺点</strong>：（1）<strong>Dynamic Sampling 在训练后期或超难题上计算开销显著膨胀</strong>——如果大量题目全对或全错，为了凑齐一个纯有效 Batch 可能需要过采样 $$2\times\sim 3\times$$ 推理请求，且造成各节点负载波动；（2）仍然停留在<strong>逐 token 比率剪裁</strong>的框架下，遇到超大规模 MoE 训推路由不一致时，单 token $$r_t$$ 的方差问题依然严峻。
 
+{% hint style="info" %}
+**同行评审文献原文摘录（熵坍缩发现与 Clip-Higher 解耦剪裁：Yu et al., <em>NeurIPS</em>, 2025）**
+
+<em>“In our initial experiments using naive PPO or GRPO, we observed the entropy collapse phenomenon: the entropy of the policy decreases quickly as training progresses. The sampled responses of certain groups tend to be nearly identical. This indicates limited exploration and early deterministic policy... We propose the Clip-Higher strategy to address this issue.”</em>
+
+<strong>译注</strong>：ByteDance Seed 与清华在 DAPO（<em>NeurIPS</em> 2025）的消融直指 GRPO 的首要病因：对称上界 $$1.2$$ 把低概率新词挤死导致全组回答千篇一律，只需非对称提高上界 $$\epsilon_{\text{high}}=0.28$$ 即可保住探索多样性。
+
+{% endhint %}
+
 ## 粒度匹配与平滑门控：GSPO、CISPO 与 SAPO
 
 先看图 6.2——不用硬背公式，只要盯着横轴比率 $$r_t$$ 从 $$0.6$$ 涨到 $$1.8$$ 时三条梯度权重曲线的不同命运，你一辈子也不会混淆 GRPO、CISPO 和 SAPO：GRPO 在边界处一刀砍断（$$0$$ 梯度悬崖），CISPO 把倍数封顶但死保梯度不断，而 SAPO 用平滑钟形衰减“柔顺减速”。
@@ -115,6 +124,12 @@ $$
 <strong>SAPO 的缺点</strong>：引入了额外敏感超参数（正负两侧温度 $$\tau_{\text{pos}}, \tau_{\text{neg}}$$）；当极少数 token 发生严重漂移但整条序列整体尚可时，衰减曲线尾部参数调得过平缓容易残留噪声，调得过陡峭又退化为类似硬截断，多模态/异构任务下需重新标定温度。
 
 ## 直接散度与多样性优化：DPPO、MaxRL 与 SimKO
+
+看本节公式前，先用图 6.3 抓住三大新算法如何共同打破传统“单点比率 + 均分奖励”的两大盲区：DPPO 治好了比率对高低概率词的双重失明，MaxRL 用 $$1/p$$ 倍放大镜救回奥赛难题的珍贵梯度，SimKO 则在决策分叉路口给次优分支留一条活路。
+
+![](assets/s2-02-grpo-variants-3.svg)
+
+*图 6.3　DPPO、MaxRL 与 SimKO 三条多样性与精准约束路径的核心直觉图解*
 
 ### DPPO（Divergence Proximal Policy Optimization）
 
@@ -223,16 +238,20 @@ def unified_rl_loss(new_logp, old_logp, adv, mask, variant="grpo"):
 {% endhint %}
 
 {% hint style="success" %}
-**对照实验与结果实证：梯度权重实测与 DAPO / Dr.GRPO / GSPO 公开消融实验结果**
+**对照实验与结果实证：梯度权重与 DPPO 散度盲区实测 + DAPO / Dr.GRPO 公开消融实证**
 
-首先用数值脚本直接核对图 6.2 上六个特征比率点处的精确梯度乘数，并附上 DAPO（ByteDance Seed 2025）在 Qwen2.5-32B AIME'24 上的逐步消融实测数据：
+首先用数值脚本核对图 6.2 的六点乘数与 DPPO Binary-TV 盲区对比，并附上 DAPO（<em>NeurIPS</em> 2025）在 Qwen2.5-32B AIME'24 上的逐步消融实测数据：
 
 ```bash
-# 实验 A: 不同 r_t 下的实际梯度系数对比 (正优势 A>0):
+# 实验 A1: 不同 r_t 下的实际梯度系数对比 (正优势 A>0):
 #   r = 0.65 (掉出下界) | GRPO=0.000 | DAPO=0.000 | CISPO=0.800 | SAPO=0.413
 #   r = 1.00 (原地起点) | GRPO=1.000 | DAPO=1.000 | CISPO=1.000 | SAPO=1.000
 #   r = 1.22 (探索新词) | GRPO=0.000 | DAPO=1.220 | CISPO=1.220 | SAPO=1.011  <- DAPO 救活探索!
 #   r = 1.80 (极端大跳) | GRPO=0.000 | DAPO=0.000 | CISPO=1.280 | SAPO=0.271  <- SAPO 柔顺退避!
+
+# 实验 A2: 150k 词表下 PPO 比率盲区 vs DPPO Binary-TV/KL 真实数值对照:
+#   罕见探索词 (p: 1e-5 -> 1e-3): ratio = 100.0x (PPO 狠剪!), Binary-TV = 0.00099 | Binary-KL = 0.00094
+#   核心塌缩词 (p: 0.99 -> 0.80): ratio = 0.808x (PPO 放过!), Binary-TV = 0.19000 | Binary-KL = 0.18100 (大 192 倍!)
 
 # 实验 B: DAPO 消融实证 (Qwen2.5-32B Base, AIME'24 pass@1 逐项累加效果):
 #   Naive GRPO 基线                 : ~30%  (很快遭遇熵坍缩与长短均摊偏置)
@@ -245,11 +264,11 @@ def unified_rl_loss(new_logp, old_logp, adv, mask, variant="grpo"):
 
 ## TRPO、DPPO 与 AReaL 的 Trust Region 统一视角
 
-理解强化学习算法演进有一条黄金主线——<strong>如何用低成本近似并落实“信任域（Trust Region）”约束</strong>（图 6.3）。策略梯度之所以在局部成立，前提是新旧策略足够接近，使得旧策略的状态访问分布 $$\rho^{\pi_{\text{old}}}(s)$$ 可以近似代替 $$\rho^{\pi_\theta}(s)$$，否则单调改进保证立即崩溃。
+理解强化学习算法演进有一条黄金主线——<strong>如何用低成本近似并落实“信任域（Trust Region）”约束</strong>（图 6.4）。策略梯度之所以在局部成立，前提是新旧策略足够接近，使得旧策略的状态访问分布 $$\rho^{\pi_{\text{old}}}(s)$$ 可以近似代替 $$\rho^{\pi_\theta}(s)$$，否则单调改进保证立即崩溃。
 
-![](assets/s2-02-grpo-variants-3.svg)
+![](assets/s2-02-grpo-variants-4.svg)
 
-*图 6.3　Trust Region 约束在 LLM RL 中的四阶段演进：从二阶解析约束到解耦异步信任域*
+*图 6.4　Trust Region 约束在 LLM RL 中的四阶段演进：从二阶解析约束到解耦异步信任域*
 
 1.  <strong>TRPO（Trust Region Policy Optimization）</strong>：最严谨的经典信任域形式化：
 
@@ -283,6 +302,17 @@ $$
       - $$\pi_\theta$$ 是<strong>正准备向前试探迈出的半步</strong>。
 
       前面那串分数 $$\frac{\pi_{\text{prox}}}{\pi_{\text{behav}}}$$ 只是一次静态折算系数（因为不含待优化的 $$\theta$$），把三天前的侦察草图按今天大本营的眼光称好权重；后面那串 $$\min(\dots)$$ 则以<strong>脚下的山腰大本营 $$\pi_{\text{prox}}$$</strong> 为圆心画 $$[0.8, 1.2]$$ 安全圆圈，保证迈出的每一步都紧贴今天最新的自己——彻底改掉了普通 PPO“死拿三天前山脚营地画圈”的毛病！
+
+    {% endhint %}
+
+    {% hint style="info" %}
+**同行评审文献原文摘录（从二阶理论信任域到异步解耦 PPO：Schulman et al., <em>ICML</em>, 2015；Fu et al., <em>NeurIPS</em>, 2025）**
+
+    <em>“In this article, we first prove that minimizing a certain surrogate objective function guarantees policy improvement with non-trivial step sizes. Then we make a series of approximations to the theoretically-justified algorithm, yielding a practical algorithm, which we call trust region policy optimization (TRPO).”</em> —— J. Schulman et al., <em>ICML</em> 2015
+
+    <em>“We present AReaL, a fully asynchronous RL system that completely decouples generation from training... adopts a staleness-aware PPO variant to better handle outdated training samples.”</em> —— W. Fu et al., <em>NeurIPS</em> 2025
+
+    <strong>译注</strong>：十年演进形成一条严密闭环——2015 年 TRPO 在 <em>ICML</em> 奠定了“信任域内单调提升”的理论地基；2025 年 AReaL 在 <em>NeurIPS</em> 通过分离 $$\pi_{\text{behav}}$$ 与 $$\pi_{\text{prox}}$$，把同一信任域原理推广到了高并发异步多机 RL 集群。
 
     {% endhint %}
 
@@ -356,12 +386,18 @@ $$
 
 ## 延伸阅读
 
-  - J. Schulman et al. <em>Trust Region Policy Optimization</em> (TRPO). ICML 2015.
+  - <strong>[Peer-Reviewed · ICML 2015]</strong> J. Schulman et al. <em>Trust Region Policy Optimization</em> (TRPO). ICML, 2015.
 
-  - MiniMax. <em>MiniMax-M1: Scaling Test-Time Compute Efficiently with Lightning Attention</em> (CISPO). arXiv:2506.13585, 2025.
+  - <strong>[Peer-Reviewed · NeurIPS 2025]</strong> Q. Yu et al. <em>DAPO: An Open-Source LLM Reinforcement Learning System at Scale</em>. NeurIPS, 2025 (arXiv:2503.14476).
 
-  - Qwen Team. <em>Group Sequence Policy Optimization</em> (GSPO) & <em>Soft Adaptive Policy Optimization</em> (SAPO). 2025.
+  - <strong>[Peer-Reviewed · NeurIPS 2025]</strong> W. Fu et al. <em>AReaL: A Large-Scale Asynchronous Reinforcement Learning System for Language Reasoning</em>. NeurIPS, 2025 (arXiv:2505.24298).
 
-  - F. Tajwar et al. <em>Maximum Likelihood Reinforcement Learning</em> (MaxRL). 2026.
+  - <strong>[Classic Preprint · 2017]</strong> J. Schulman et al. <em>Proximal Policy Optimization Algorithms</em> (PPO). arXiv:1707.06347, 2017.
 
-  - W. Fu et al. <em>AReaL: A Large-Scale Asynchronous Reinforcement Learning System for Language Reasoning</em>. arXiv:2505.24298, 2025.
+  - <strong>[Landmark Tech Report · 2024]</strong> Z. Shao et al. <em>DeepSeekMath: Pushing the Limits of Mathematical Reasoning in Open Language Models</em> (GRPO). arXiv:2402.03300, 2024.
+
+  - <strong>[Frontier Tech Report · 2025]</strong> C. Zheng et al. (Qwen Team). <em>Group Sequence Policy Optimization</em> (GSPO, arXiv:2507.18071) & <em>Soft Adaptive Policy Optimization</em> (SAPO), 2025.
+
+  - <strong>[Frontier Tech Report · 2025]</strong> MiniMax. <em>MiniMax-M1: Scaling Test-Time Compute Efficiently with Lightning Attention</em> (CISPO). arXiv:2506.13585, 2025.
+
+  - <strong>[Frontier Preprints · 2025–2026]</strong> Z. Liu et al. <em>Understanding R1-Zero-Like Training</em> (Dr.GRPO, 2025); F. Tajwar et al. <em>MaxRL</em> & <em>DPPO / SimKO</em>, 2025–2026.

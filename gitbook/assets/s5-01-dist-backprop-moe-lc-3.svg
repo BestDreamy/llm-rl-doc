@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="230" viewBox="0 0 820 230">
+<defs><marker id="arr" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#374151"/></marker></defs>
+<title>MoE EP=8 Load Imbalance Straggler</title>
+<rect width="820" height="230" fill="#ffffff" rx="6"/>
+<text x="410" y="24" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="13.5" font-weight="700" fill="#111827">MoE 专家并行 (EP=8) 在 Zipf 热点偏态路由下的同步木桶等待对比</text>
+<text x="30" y="62" text-anchor="start" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="12" font-weight="700" fill="#111827">1. 均匀路由 (均载 512 toks)：同步浪费仅 3.4%</text>
+<rect x="30" y="74" width="210" height="32" fill="#bbf7d0" stroke="#16a34a" stroke-width="1.4"/>
+<text x="135" y="95" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="400" fill="#111827">Rank0..7 ~ 480-530 toks</text>
+<text x="30" y="140" text-anchor="start" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="12" font-weight="700" fill="#dc2626">2. Zipf 偏态热点路由 (Rank0=1905 vs Rank7=119 tokens)：全局损失 73.1% GPU 算力!</text>
+<rect x="30" y="152" width="760" height="30" fill="#fecaca" stroke="#dc2626" stroke-width="1.4"/>
+<text x="410" y="172" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="700" fill="#111827">热点 Rank 0 独自狂算 1,905 tokens (3.72x 负载)</text>
+<rect x="30" y="188" width="60" height="28" fill="#bfdbfe" stroke="#2563eb" stroke-width="1.4"/>
+<rect x="90" y="188" width="700" height="28" fill="#fef2f2" stroke="#dc2626" stroke-dasharray="4 3" stroke-width="1.2"/>
+<text x="435" y="207" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="400" fill="#dc2626">其余 Rank 7 张卡算完就原地熄火干等 All-to-All Combine 同步门! (空转 73.1%)</text>
+</svg>

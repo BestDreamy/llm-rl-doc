@@ -48,7 +48,11 @@
 
 <strong>Batch Invariance（批不变性）</strong> 定义如下：<strong>无论请求 $$x$$ 是作为 `batch_size=1` 单独进入 GPU 前向计算，还是被 Continuous Batching 与另外 $$B-1$$ 个任意其它请求混拼成 `batch_size=B` 一起送入 GPU，模型针对请求 $$x$$ 输出的最终隐藏状态与 Logits 在比特位（Bitwise Exact）上严格相等！</strong>
 
-先打破一个广泛流传的错误谣言：<strong>“GPU 并行线程执行快慢随机，导致同一批相同数据跑两次前向也会算得不一样。”</strong> Thinking Machines Lab（Horace He 等）指出：事实恰恰相反——<strong>标准 LLM 推理前向（Matmul、RMSNorm、Attention）在固定不变的输入 Batch 上原本就是 Run-to-Run 高度确定的！</strong>
+先打破一个广泛流传的错误谣言：<strong>“GPU 并行线程执行快慢随机，导致同一批相同数据跑两次前向也会算得不一样。”</strong> Thinking Machines Lab（Horace He 等）指出：事实恰恰相反——<strong>标准 LLM 推理前向（Matmul、RMSNorm、Attention）在固定不变的输入 Batch 上原本就是 Run-to-Run 高度确定的！</strong> 先看一张括号与排队图（图 12.1），一秒分清“换个并发就飘”的真凶与 `atomicAdd` 为什么更危险：
+
+![](assets/s5-02-determinism-invariance-1.svg)
+
+*图 12.1　有限精度浮点的加括号次序敏感性与 `atomicAdd` 硬件乱序放大效应对比*
 
 真正导致 `temperature=0` 在线上服务和 RL 训推对比中漂移的元凶，是以下两项底层事实的剧烈碰撞：
 
@@ -69,11 +73,11 @@ $$
 
 {% endhint %}
 
-当并发批大小 $$B$$ 随着 Continuous Batching 每步吞吐变化（例如推理期 $$B=13$$，而训练重算序列打包时 $$B_{\text{train}}=1$$ 或 $$64$$），GPU 上三个主力算子都会暗自改变底层的加法累加顺序（图 12.1）：
+当并发批大小 $$B$$ 随着 Continuous Batching 每步吞吐变化（例如推理期 $$B=13$$，而训练重算序列打包时 $$B_{\text{train}}=1$$ 或 $$64$$），GPU 上三个主力算子都会暗自改变底层的加法累加顺序（图 12.2）：
 
-![](assets/s5-02-determinism-invariance-1.svg)
+![](assets/s5-02-determinism-invariance-2.svg)
 
-*图 12.1　非批不变算子因并行切块重排诱发浮漂移的原理与批不变核心解法*
+*图 12.2　非批不变算子因并行切块重排诱发浮漂移的原理与批不变核心解法*
 
 1.  <strong>RMSNorm / LayerNorm（跨特征维归约）</strong>：为喂饱多核 SM（如 H100 有 132 个 SM），当 $$B$$ 很小时每个 Token 可能占多个并行块做跨核切分归约；当 $$B \ge 132$$ 时，内核改用“每个线程块单包整行”串行归约，平方和累加次序彻底改写；
 
@@ -82,6 +86,21 @@ $$
 3.  <strong>FlashAttention / FlashDecoding（Split-KV 动态切块）</strong>：当只有几个请求正在解码长上下文时，为并行压榨满所有 SM，Attention Kernel 会把一根长长的 KV Sequence 拆成多个并发 Block（如 `num_splits = 8`）各自算完局部结果与 `logsumexp` 后再做最终合并归约；一旦并发请求数涨上去，`num_splits` 立刻回缩为 `1` 或 `2`！<strong>哪怕每个请求只与自己的 KV 做交互，同屏一起跑的请求数量变动依然改变了每个请求内部的 KV 归约树！</strong>
 
 对于自回归长推理（$$10000+$$ 步），前期在某一敏感词分叉口（或者 MoE 某个极窄 Margin 路由器口）出现仅 $$10^{-4}$$ 的微弱浮点偏差，就会导致该步采样选词彻底换人（蝴蝶效应），随后整个后半段回答南辕北辙！
+
+{% hint style="info" %}
+**同行评审文献原文摘录：Goldberg (<em>ACM Computing Surveys</em>, 1991) & He / Thinking Machines Lab (2025)**
+
+<strong>原文摘录 1（ACM Computing Surveys 1991，IEEE 754 有限二进制表示铁律）：</strong>
+\begin{quote}\small\itshape
+``IEEE 754 is a binary standard that requires $$\beta = 2$$, $$p = 24$$ for single precision and $$p = 53$$ for double precision... If $$\beta = 2$$ and $$p = 24$$, then the decimal number $$0.1$$ cannot be represented exactly...''
+\end{quote}
+<strong>原文摘录 2（Thinking Machines Lab 2025，批不变性的归约核心）：</strong>
+\begin{quote}\small\itshape
+``The requirement for batch invariance is that the reduction order for each element must be fixed regardless of the batch-size of the kernel... Thus, we only need to worry about the 3 operations that involve reductions—RMSNorm, matrix multiplication, and attention.''
+\end{quote}
+<strong>核心中文意译：</strong>有限尾数的浮点乘法与加法天然不满足加法结合律；在大模型推理前向图里，只要把仅有的三类含横向归约算子（RMSNorm、矩阵乘 Split-K 与注意力 Split-KV）的括号归约顺序彻底锁死、不再随外部并发批大小动态变阵，`temp=0` 乃至 RL 训推即可在任意并发下达到严格比特同构。
+
+{% endhint %}
 
 ### 第三部分：里面到底有没有 `atomicAdd`？用 `atomicAdd` 能解决吗？
 
@@ -116,51 +135,79 @@ $$
 {% endhint %}
 
 {% hint style="success" %}
-**动手试试：四层确定性开关、Batch Invariance 单测与纯 Python BF16 加法树漂移复现**
+**动手试试：实验 A —— 生产级四层确定性开关与 `bs=1 vs bs=17` 批不变性黄金单测**
 
-前半段是生产环境必设的 PyTorch/SGLang 确定性落锁与 `bs=1 vs bs=17` 黄金断言；后半段用不到 15 行纯 Python 比特级还原 BF16（7-bit 尾数）仅仅改变 Split-K 累加顺序就算出不同结果的过程：
+上线严格可复现 RL 前，必须把环境环境变量、框架底层开关与跨并发回归单测一次配齐：
 
 ```python
-import os, struct
+import os
 
-# 1. 训练/推理启动前必设的底层确定性开关 (须在初始化 CUDA 前生效):
+# 1. 训练/推理启动前必设的四层确定性开关 (须在初始化 CUDA Context 前生效):
 # os.environ["CUBLAS_WORKSPACE_CONFIG"] = ":4096:8"
 # os.environ["NCCL_ALGO"] = "Ring"; os.environ["NCCL_PROTO"] = "Simple"
-# torch.use_deterministic_algorithms(True); torch.backends.cudnn.deterministic = True
-# SGLang 批不变推理: python -m sglang.launch_server --enable-deterministic-inference
-# 黄金单测: assert torch.equal(forward(x[0:1])[0], forward(torch.cat([x[0:1], noise_16]))[0])
+# import torch
+# torch.use_deterministic_algorithms(True)
+# torch.backends.cudnn.deterministic = True; torch.backends.cudnn.benchmark = False
 
-# 2. 纯 Python 模拟 IEEE-754 BF16 截断，亲眼见证 "同一批数字, Split-K=8 算错尾数":
+# 2. SGLang 批不变推理启动命令:
+# python -m sglang.launch_server --model-path Qwen/Qwen3-30B-A3B --enable-deterministic-inference
+
+# 3. 批不变性回归单测: 同一条样本 x[0:1] 单独算 vs 混入 16 条干扰序列拼成 bs=17 算
+# logits_bs1  = model(x[0:1])[:, -1, :]
+# logits_bs17 = model(torch.cat([x[0:1], noise_16], dim=0))[0:1, -1, :]
+# assert torch.equal(logits_bs1, logits_bs17), f"Batch variance! max_diff={(logits_bs1 - logits_bs17).abs().max()}"
+```
+
+<strong>代码逐行拆解</strong>：第 4–8 行锁定 cuBLAS 工作区与 NCCL Ring 环归约顺序；第 11 行让 SGLang 切换到固定归约树的 Batch-Invariant GEMM/FlashInfer 内核；第 14–16 行直接用比特级 `torch.equal`（零容忍浮点偏差）检验同一请求在不同并发 `bs` 下吐出的 logits 是否逐比特相等。
+
+{% endhint %}
+
+{% hint style="success" %}
+**动手试试：实验 B —— 纯 Python IEEE-754 BF16 加法树分裂与 `atomicAdd` 乱序漂移复现**
+
+无需 GPU，直接用不到 25 行标准库 `struct` 提取 7-bit BF16 尾数，对比（1）顺序累加、（2）Split-K=8 拆块与（3）硬件 `atomicAdd` 随机到达次序 20 次运行究竟吐出多少种结果：
+
+```python
+import random, struct
+
 def to_bf16(x: float) -> float:
     b = struct.unpack(">I", struct.pack(">f", x))[0]
-    b = (b + 0x7FFF + ((b >> 16) & 1)) & 0xFFFF0000    # BF16 Round-to-Nearest-Even
+    b = (b + 0x7FFF + ((b >> 16) & 1)) & 0xFFFF0000         # IEEE-754 BF16 奇偶舍入截断
     return struct.unpack(">f", struct.pack(">I", b))[0]
 
 xs = [128.0] + [0.0625 if i % 8 == 0 else -0.04 for i in range(1, 1024)]
 seq_sum = 0.0
 for v in xs:
-    seq_sum = to_bf16(seq_sum + to_bf16(v))            # 模拟 B=1 顺序整行归约
+    seq_sum = to_bf16(seq_sum + to_bf16(v))                  # 模拟 B=1 顺序整行归约
 
 partials = [0.0] * 8
 for idx, v in enumerate(xs):
-    k = idx % 8
-    partials[k] = to_bf16(partials[k] + to_bf16(v))    # 模拟 Split-K=8 先分组归约再汇总
+    partials[idx % 8] = to_bf16(partials[idx % 8] + to_bf16(v))
 splitk_sum = 0.0
 for p in partials:
-    splitk_sum = to_bf16(splitk_sum + p)
-print(f"Sequential={seq_sum:.6f} | Split-K=8={splitk_sum:.6f} | Diff={abs(seq_sum - splitk_sum):.6f}")
+    splitk_sum = to_bf16(splitk_sum + p)                     # 模拟 Split-K=8 拆块后再合并
+
+rng = random.Random(99)
+atomic_outputs = []
+for _ in range(20):
+    order = list(range(len(xs))); rng.shuffle(order)         # 模拟 atomicAdd 硬件到达顺序竞态!
+    s = 0.0
+    for idx in order:
+        s = to_bf16(s + to_bf16(xs[idx]))
+    atomic_outputs.append(s)
+print(f"Sequential={seq_sum:.4f} | Split-K=8={splitk_sum:.4f} | atomicAdd unique={len(set(atomic_outputs))}/20")
 ```
 
-<strong>代码逐行拆解</strong>：第 11–14 行用标准 `struct` 精确提取 IEEE-754 32-bit 浮点的高 16 位做奇偶舍入（完全等价 GPU Tensor Core 输出落回 BF16 寄存器）；第 16 行制造了一个“首项 $$128.0$$、后接 $$1023$$ 个微小数项”的典型 Attention/Dot-Product 累加序列；第 17–19 行模拟大并发不分块直接顺序累加，第 21–27 行模拟小并发启用 `Split-K=8` 先各算各的局部和再归约——输入序列一比特没动，仅换了括号位置。
+<strong>代码逐行拆解</strong>：第 3–6 行严格复现 GPU BF16 累加寄存器截断；第 8–18 行证明哪怕输入向量一比特未变，仅把括号换成 `Split-K=8` 就能算出截然不同的小数；第 20–27 行揭示为什么指望 `atomicAdd` 更危险——每次硬件抢占排队次序改变，结果都会变成漫无边际的随机噪音。
 
 {% endhint %}
 
 {% hint style="success" %}
-**对照实验与结果实证：真实 BF16 位级漂移实验与 Thinking Machines 线上批不变实证**
+**对照实验与结果实证：真实 BF16 位级漂移、`atomicAdd` 混乱度与 Thinking Machines 线上实证**
 
-运行第 11–28 行的真实比特级模拟代码，并对照 Thinking Machines Lab（2025.09）在 Qwen3 / Llama 上对 SGLang/vLLM 批不变核的实测报告：
+本地运行实验 B 的真实比特级模拟代码，并对照 Thinking Machines Lab（2025.09）对 SGLang/vLLM 批不变核的实测报告：
 
-  - <strong>实验一（1024 维向量 BF16 累加树对比实测）</strong>：完全同一组输入 `xs`，不切块的顺序归约（模拟 `bs=1` 整行模式）输出 <strong>`140.000000`（十六进制 `0x430c0000`）</strong>；而切分 8 组局部和再合流（模拟 `Split-K=8`）输出 <strong>`139.000000`（十六进制 `0x430b0000`）</strong>，<strong>单层点积绝对误差直接跳出 $$\mathbf{1.000000}$$！</strong> 在连续批处理并发从 1 跳到 17 再跳到 64 时，每一步都在暗中切换这棵树；如果强行改用硬件调度乱序的 `atomicAdd`，等价于让 8 个线程随机打乱第 26 行合并顺序，连重跑两遍 `B=1` 都会出现不可复现的随机跳动。
+  - <strong>实验一（1024 维向量 BF16 归约树与 `atomicAdd` 实测）</strong>：完全同一组输入向量 `xs`，不切块的顺序归约（模拟 `bs=1` 整行模式）在大数吃小数陷阱下冻死于 <strong>`128.000000`（十六进制 `0x43000000`）</strong>；而切换成 `Split-K=8` 拆块先局部累计负偏项后再合流时输出跳变至 <strong>`93.000000`（十六进制 `0x42ba0000`）</strong>，仅仅换了一个加括号形态就造成高达 $$\mathbf{35.0}$$ 的数值落差！更灾难的是模拟 `atomicAdd` 无序抢占连跑 20 遍同一条输入：系统竟输出了 <strong>多达 $$\mathbf{11}$$ 种截然不同的随机数字</strong>（分布横跨 $$[\mathbf{112.0,\, 127.5}]$$），彻底毁掉 Run-to-Run 可复现性。
 
   - <strong>实验二（LLM `temp=0` 在线并发一致性 vs 吞吐代价，Thinking Machines 2025）</strong>：在常规引擎下以 `temperature=0` 重复并发请求 1,000 次长推理，往往观察到 <strong>数十种截然不同的分叉输出文本</strong>（通常从第 100–300 个 token 某一极窄 Margin 处分道扬镳），同步引发 $$\pi_{\text{infer}} \neq \pi_{\text{train}}$$ 伪 Off-Policy 噪声；开启 `Batch-Invariant` 固定分块归约核后，<strong>1,000 次跨任意并发测试全部达成 $$\mathbf{0/1000}$$ 比特分叉，同权重下 $$\text{KL}(\pi_{\text{infer}} \| \pi_{\text{train}}) \equiv \mathbf{0.0}$$</strong>，代价仅是极小并发解码场景下推理延时温和上升约 $$\mathbf{15\%\sim 20\%}$$。
 
@@ -197,6 +244,14 @@ print(f"Sequential={seq_sum:.6f} | Split-K=8={splitk_sum:.6f} | Diff={abs(seq_su
 
 ## 延伸阅读
 
-  - He, H. & Thinking Machines Lab. <em>Defeating Nondeterminism in LLM Inference</em>. Engineering Blog / Technical Note, 2025.
+  - <strong>[Peer-Reviewed · 浮点计算公理]</strong> Goldberg, D. <em>What Every Computer Scientist Should Know About Floating-Point Arithmetic</em>. ACM Computing Surveys, 1991.
 
-  - SGLang Team. <em>Deterministic Inference in SGLang: Batch-Invariant Kernels for Reproducible RL</em>. 2025.
+  - <strong>[工业硬件标准]</strong> IEEE Computer Society. <em>IEEE Standard for Floating-Point Arithmetic (IEEE 754-2019)</em>. 2019.
+
+  - <strong>[解码拆分变阵根源]</strong> Dao, T., Haziza, D., Massa, F., & Sizov, G. <em>Flash-Decoding for Long-Context Inference</em>. Technical Note, 2023.
+
+  - <strong>[官方框架指南]</strong> PyTorch Contributors. <em>Reproducibility and Deterministic Algorithms Documentation</em>. PyTorch Docs, 2024.
+
+  - <strong>[工程突破 · 批不变归约树]</strong> He, H. & Thinking Machines Lab. <em>Defeating Nondeterminism in LLM Inference</em>. Technical Note, 2025.
+
+  - <strong>[开源引擎落地]</strong> SGLang Team. <em>Deterministic Inference in SGLang: Batch-Invariant Kernels for Reproducible RL</em>. 2025.

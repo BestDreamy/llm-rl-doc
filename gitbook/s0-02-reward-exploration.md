@@ -61,6 +61,15 @@ $$
 
   - <strong>奖励均值居中与裁剪</strong>：Bradley-Terry 损失只约束差值 $$r(y_w)-r(y_l)$$，对绝对平移不变，因此常增加正则项 $$\lambda (r(y_w)+r(y_l))^2$$ 将均值锚定在 0 附近，避免跨任务绝对尺度漂移；同时用模型集合（RM Ensemble）惩罚不确定性高的 OOD 区域。
 
+{% hint style="info" %}
+**同行评审文献原文摘录（奖励模型过度优化的古德哈特陷阱：Gao, Schulman & Hilton, <em>ICML</em>, 2023）**
+
+<em>“Because the reward model is an imperfect proxy, optimizing its value too much can hinder ground truth performance, in accordance with Goodhart's law.”</em>
+
+<strong>译注</strong>：任何训练出来的裁判模型都只是人类真实口味的“不完美代理指标”。OpenAI 2023 年在 <em>ICML</em> 的缩放定律研究证明：当策略往代理 RM 得分逼得太猛、KL 偏离太大时，代理分数仍在直线攀升，人类真实好评率却会像“古德哈特定律”预言的那样掉头暴跌。
+
+{% endhint %}
+
 ### 可验证推理场景（RLVR）：数学、代码与格式约束
 
 在数学竞赛（AIME/MATH）、代码生成（LiveCodeBench/CF）、形式化证明（Lean4）等任务中，<strong>基于规则与沙箱的确定性验证器（Verifiable Rewards）</strong>替代了神经网络 RM（DeepSeek-R1-Zero 证明了其威力）：
@@ -92,13 +101,26 @@ $$
 | 信用分配 | 粗粒度（整条路径同奖同罚，正确路径里的废话也被奖励） | 细粒度（能精确定位到从第几步开始算错） |
 | 工程痛点 | 需要更大样本量或更长训练才能洗掉冗余废话 | <strong>步骤切分边界模糊、MC Rollout 标定算力极大、极易被策略针对性 Hacking</strong> |
 
-DeepSeek-R1 技术报告明确指出，大规模 RL 实践中放弃了神经 PRM（与蒙特卡洛树搜索 MCTS），原因在于通用推理的“单步正确性”极难定义，且一旦引入参数化 PRM，模型会迅速学会迎合 PRM 的表面步骤特征（比如不断重复看似严谨的过渡句）来刷中间分，形成严重的 Reward Hacking。
+DeepSeek-R1 技术报告明确指出，大规模 RL 实践中放弃了神经 PRM（与蒙特卡洛树搜索 MCTS），原因在于通用推理的“单步正确性”极难定义，且一旦引入参数化 PRM，模型会迅速学会迎合 PRM 的表面步骤特征（比如不断重复看似严谨的过渡句）来刷中间分，形成严重的 Reward Hacking；但在精标数学数据集（如 PRM800K）上，过程监督依然展示了极高的步级检错上限。
+
+{% hint style="info" %}
+**同行评审文献原文摘录（步骤级过程监督的精度上限：Lightman et al., <em>ICLR</em>, 2024）**
+
+<em>“We conduct our own investigation, finding that process supervision significantly outperforms outcome supervision for training models to solve problems from the challenging MATH dataset. Our process-supervised model solves 78% of problems from a representative subset of the MATH test set.”</em>
+
+<strong>译注</strong>：当推理步骤边界清晰且有高质量人工步级标注时（如数学解答 PRM800K），过程奖励模型（PRM）能把定位精度发挥到极致，在高难 MATH 测试集上达到 78% 求解率；但在无边界通用长思维链 RL 训练中，则必须警惕策略模型反向利用神经 PRM 的脆弱特征来刷分。
+
+{% endhint %}
 
 ### 多轮 Agentic 场景的 Reward 与 PBRS
 
 在工具调用、代码库修复（SWE）、GUI/浏览器操作等 Agentic RL 场景中，单条轨迹长达数十轮交互、消耗海量沙箱 I/O，纯靠第 $$N$$ 轮终局 $$0/1$$ 奖励往往导致冷启动失败（前几千步几乎全错、梯度的信噪比为零）。工程上需要结合<strong>过程里程碑奖励</strong>，但直接乱加中间奖励极易破坏最优策略（例如给“调用搜索工具 +0.1”，模型就会无限循环调搜索而不回答！）。
 
-解决此问题的理论基石是 <strong>Potential-Based Reward Shaping（PBRS，基于势能的奖励塑形）</strong>（Ng et al., 1999）：
+解决此问题的理论基石是 <strong>Potential-Based Reward Shaping（PBRS，基于势能的奖励塑形）</strong>（Ng et al., 1999）。在看公式之前，先通过图 3.2 理解为什么“直接给消除报错发奖金”会被聪明过头的 Agent 刷成漏洞，而“按当前海拔差发奖”却绝对防刷分：
+
+![](assets/s0-02-reward-exploration-2.svg)
+
+*图 3.2　Agentic 过程激励防刷分对照：非势能奖励会诱发“破坏-修复”死循环刷分，PBRS 势能差分让绕圈净收益严格归零*
 
 {% hint style="warning" %}
 **关键点**
@@ -119,6 +141,15 @@ $$
 
 {% endhint %}
 
+{% hint style="info" %}
+**同行评审文献原文摘录（PBRS 最优策略不变性定理：Ng, Harada & Russell, <em>ICML</em>, 1999）**
+
+<em>“$$F(s_1, a_1, s_2) + \dots + F(s_n, a_n, s_1) = 0$$, and we have eliminated the problem of cycles that `distract' the agent... every optimal policy in $$M'$$ will also be an optimal policy in $$M$$ (and vice versa).”</em>
+
+<strong>译注</strong>：1999 年 Ng 等人在 <em>ICML</em> 严格证明：$$F=\gamma\Phi(s')-\Phi(s)$$ 不仅是“足够好用的经验技巧”，而且是在没有额外先验下<strong>唯一能彻底封死转圈分心（Cycles）、且与原任务最优解集合充要等价</strong>的数学形式。
+
+{% endhint %}
+
 {% hint style="warning" %}
 **直觉解码：用“爬山净海拔差”秒懂 PBRS 为什么刷不了分**
 
@@ -134,11 +165,11 @@ $$
 
   - <strong>PBRS 设计</strong>：设 $$\Phi(s) = 0.5 \times \text{已修复比率}$$（$$\gamma=1$$）。首次修好 1 个报错，$$F = 0.25 - 0 = +0.25$$；若故意改坏，$$F = 0 - 0.25 = -0.25$$；再修好，$$F = +0.25$$。来回折腾总净收益严格为 $$0$$，彻底堵死刷分漏洞，同时又给正确的前进方向提供了即时正反馈。
 
-图 3.2 直观对比了单轮 RLVR 与多轮 Agentic RL 在奖励挂钩方式上的根本区别。
+图 3.3 直观对比了单轮 RLVR 与多轮 Agentic RL 在奖励挂钩方式上的根本区别。
 
-![](assets/s0-02-reward-exploration-2.svg)
+![](assets/s0-02-reward-exploration-3.svg)
 
-*图 3.2　单轮 RLVR（终局 0/1 奖）vs 多轮 Agentic RL（PBRS 势能过程引导 + 严格 `loss_mask` 隔离）对比*
+*图 3.3　单轮 RLVR（终局 0/1 奖）vs 多轮 Agentic RL（PBRS 势能过程引导 + 严格 `loss_mask` 隔离）对比*
 
 {% hint style="success" %}
 **动手试试：RLVR 防作弊门控奖 + PBRS 多轮塑形奖励代码模板**
@@ -175,11 +206,11 @@ def agentic_turn_pbrs(prev_pass_rate: float, curr_pass_rate: float,
 
 ## RL Training 与 Test-Time Scaling 的探索机制对比
 
-“探索（Exploration）”在训练期（RL Training）和测试期（Test-Time Scaling）有着截然不同的目标与实现手段，二者又共同决定了模型的上限表现（图 3.3）。
+“探索（Exploration）”在训练期（RL Training）和测试期（Test-Time Scaling）有着截然不同的目标与实现手段，二者又共同决定了模型的上限表现（图 3.4）。
 
-![](assets/s0-02-reward-exploration-3.svg)
+![](assets/s0-02-reward-exploration-4.svg)
 
-*图 3.3　不同 RL 训练策略下的 $$\text{pass@}k$$ 探索曲线对比：熵坍缩会损害测试期扩展潜力*
+*图 3.4　不同 RL 训练策略下的 $$\text{pass@}k$$ 探索曲线对比：熵坍缩会损害测试期扩展潜力*
 
 ### RL 训练期（Training-Time）的探索方式
 
@@ -206,6 +237,17 @@ def agentic_turn_pbrs(prev_pass_rate: float, curr_pass_rate: float,
       - <strong>长思维链自发搜索（Sequential CoT）</strong>：经 RL 涌现出“反思（Wait/However）—回溯—多角度验算”的模型，在单条上下文内就能完成串行试错与分支切换，DeepSeek-V4 的 `reasoning_effort = low / high / max` 即直接调控这一串行推理预算；
 
       - <strong>显式树搜索（MCTS / Beam Search / ToT）</strong>：在步骤节点利用 PRM 或 Value Head 剪枝低潜力的中间分支，并把算力集中到高价值子树。
+
+{% hint style="info" %}
+**同行评审文献原文摘录（测试期算力与无偏 $$\text{pass@}k$$：Snell et al., <em>ICLR</em>, 2025；Chen et al., 2021）**
+
+<em>“Using this compute-optimal strategy, we can improve the efficiency of test-time compute scaling for math reasoning problems by more than $$4\times$$ compared to a best-of-$$N$$ baseline. Additionally, in a FLOPs-matched evaluation, we find that... test-time compute can be used to outperform a $$14\times$$ larger model.”</em> —— C. Snell et al., <em>ICLR</em> 2025
+
+<em>“Evaluating $$\text{pass}@k$$ in an unbiased way with any number of samples $$n$$ is important for fair comparison. For example, estimating $$\text{pass}@k$$ with $$1 - (1 - \hat{p})^k$$... results in a consistent underestimate.”</em> —— M. Chen et al., <em>Codex</em> (2021)
+
+<strong>译注</strong>：按题目难度自适应分配测试时思考算力，比傻抽 $$N$$ 次省 $$4\times$$ 算力，甚至能用小模型赢过参数量大 $$14\times$$ 的巨头；而在评估这批测试期样本时，必须使用 Chen 等人提出的无偏超几何分布组合估计量。
+
+{% endhint %}
 
 {% hint style="success" %}
 **动手试试：无偏 $$\text{pass@}k$$ 评估器与 5 步组合推理概率计算代码**
@@ -324,8 +366,20 @@ print("5步串联 ProRL(p=0.75) pass@16:", f"{1 - (1 - 0.75**5)**16:.2%}")
 
 ## 延伸阅读
 
-  - A. Y. Ng, D. Harada, S. Russell. <em>Policy Invariance Under Reward Transformations: Theory and Application to Reward Shaping</em>. ICML 1999.
+  - <strong>[Peer-Reviewed · Biometrika 1952]</strong> R. A. Bradley, M. E. Terry. <em>Rank Analysis of Incomplete Block Designs: I. The Method of Paired Comparisons</em>. <em>Biometrika</em>, 39(3/4):324–345, 1952.
 
-  - DeepSeek-AI. <em>DeepSeek-R1: Incentivizing Reasoning Capability in LLMs via Reinforcement Learning</em>. arXiv:2501.12948, 2025.
+  - <strong>[Peer-Reviewed · ICML 1999]</strong> A. Y. Ng, D. Harada, S. Russell. <em>Policy Invariance Under Reward Transformations: Theory and Application to Reward Shaping</em>. ICML, 1999.
 
-  - C. Snell et al. <em>Scaling LLM Test-Time Compute Optimally can be More Effective than Scaling Model Parameters</em>. arXiv:2408.03314, 2024.
+  - <strong>[Peer-Reviewed · NeurIPS 2022]</strong> L. Ouyang et al. <em>Training language models to follow instructions with human feedback</em>. NeurIPS, 2022.
+
+  - <strong>[Peer-Reviewed · ICML 2023]</strong> L. Gao, J. Schulman, J. Hilton. <em>Scaling Laws for Reward Model Overoptimization</em>. ICML, 2023.
+
+  - <strong>[Peer-Reviewed · ICLR 2024]</strong> H. Lightman et al. <em>Let's Verify Step by Step</em>. ICLR, 2024.
+
+  - <strong>[Peer-Reviewed · ICLR 2025]</strong> C. Snell, J. Lee, K. Xu, A. Kumar. <em>Scaling LLM Test-Time Compute Optimally can be More Effective than Scaling Parameters for Reasoning</em>. ICLR, 2025.
+
+  - <strong>[Peer-Reviewed · Nature 2025]</strong> DeepSeek-AI. <em>DeepSeek-R1 incentivizes reasoning in LLMs through reinforcement learning</em>. <em>Nature</em>, 645(8081), 2025.
+
+  - <strong>[Peer-Reviewed · NeurIPS 2025]</strong> M. Liu et al. <em>ProRL: Prolonged Reinforcement Learning Expands Reasoning Boundaries in Large Language Models</em>. NeurIPS, 2025.
+
+  - <strong>[Landmark Tech Report · 2021]</strong> M. Chen et al. <em>Evaluating Large Language Models Trained on Code</em> ($$\text{pass@}k$$ unbiased estimator). arXiv:2107.03374, 2021.

@@ -61,3 +61,42 @@
 | CUDA IPC Weight Sync | GPU 进程间零拷贝权重同步 | 训练器将更新后的分片组装进连续大张量桶（Bucketing）后，直接经显存指针句柄或专用 NCCL 组秒级推送到同机/跨机 SGLang 引擎。 |
 | VeRL / TRL / Unsloth | 通用 / 原型 / 单卡框架 | 分别对应字节 3D HybridEngine 工业通用基准、HuggingFace 敏捷算法实验脚手架以及 Triton 单卡极限省显存框架。 |
 | AReaL / slime | 全异步与 MoE 引擎框架 | 分别代表蚂蚁纯异步流式长尾征服架构（Decoupled PPO）与清华 SGLang+Megatron 深度耦合特种架构（APRIL+TITO+CUDA IPC）。 |
+
+## 全书核心同行评审文献与里程碑索引
+
+为方便研究者溯源每项算法与系统技术最初经受同行评审（Peer-Reviewed）验证的历史坐标，本表按主题汇集全书引用的高置信期刊、顶会论文及少数关键工业开源技术报告：
+
+| 工作 / 简称 | 年份与发表载体 | 核心里程碑贡献 | 对应章节 |
+| :--- | :--- | :--- | :--- |
+| Kullback & Leibler | 1951 · <em>Ann. Math. Stat.</em> | 奠基 KL 散度信息量与分布非对称度量 | 第 2 章 |
+| Williams (REINFORCE) | 1992 · <em>Mach. Learn.</em> | 奠基对数导数策略梯度与无偏基线减方差 | 第 2 章 |
+| Sutton et al. | 1999 · <em>NeurIPS</em> | 严格证明策略梯度定理与 Actor-Critic 框架 | 第 2 章 |
+| Ng, Harada & Russell | 1999 · <em>ICML</em> | 证明 PBRS 势能塑形不改变最优策略集合 | 第 3 章 |
+| Mnih et al. (DQN) | 2015 · <em>Nature</em> | 开创深度价值学习并揭示大模型词表维灾难反差 | 第 2 章 |
+| Silver et al. (AlphaGo Zero) | 2017 · <em>Nature</em> | 纯自博弈强化学习脱离人类示教突破上限 | 第 1、8 章 |
+| Ouyang et al. (InstructGPT) | 2022 · <em>NeurIPS</em> | 确立 SFT $$\to$$ RM $$\to$$ PPO 三阶段 RLHF 范式 | 第 1、5 章 |
+| Gao, Schulman & Hilton | 2023 · <em>ICML</em> | 实证代理奖励过优化（Reward Hacking）与 KL 惩罚标度率 | 第 3、4 章 |
+| Rafailov et al. (DPO) | 2023 · <em>NeurIPS</em> | 揭示奖励—策略闭式解析并免去显式 RM 与在线 PPO | 第 4 章 |
+| Agarwal et al. (GKD) | 2024 · <em>ICLR</em> | 奠定 On-Policy 学生自生成轨迹在线蒸馏（OPD）基础 | 第 4 章 |
+| Lightman et al. (PRM800K) | 2024 · <em>ICLR</em> | 验证过程奖励模型（PRM）在多步数学推理的信用优势 | 第 3、8 章 |
+| Snell et al. | 2025 · <em>ICLR</em> | 揭示 Test-Time 算力缩放最优配比规律 | 第 3 章 |
+| Schulman et al. (TRPO / GAE) | 2015 <em>ICML</em> / 2016 <em>ICLR</em> | 确立信赖域约束（TRPO）与指数优势估计（GAE） | 第 5、6 章 |
+| Yu et al. (DAPO) | 2025 · <em>NeurIPS</em> | Clip-Higher、动态采样过滤与 Token-Mean 无偏化 | 第 6 章 |
+| DeepSeek-AI (DeepSeek-R1) | 2025 · <em>Nature</em> | 纯 RLVR 激发长思考推理涌现与可验证奖励缩放 | 第 1、7、8 章 |
+| Yue et al. | 2025 · <em>NeurIPS</em> (Oral) | 审视单轮可验证 RL 是否拓展新能力或重塑分布概率 | 第 8 章 |
+| Liu et al. (ProRL) | 2025 · <em>NeurIPS</em> | 借助 KL 复位与超长轮次延展推理组合泛化边界 | 第 8 章 |
+| Fedus et al. (Switch) | 2022 · <em>JMLR</em> | 揭示 MoE FP32 Router 与 Capacity Drop 机制 | 第 7、11 章 |
+| Goldberg | 1991 · <em>ACM Comput. Surv.</em> | IEEE 754 浮点非结合律数值公理奠基综述 | 第 12 章 |
+| Micikevicius / Rajbhandari | 2018 <em>ICLR</em> / 2020 <em>SC</em> | 确立 FP32 主权重必要性与 ZeRO $$16\Psi$$ 显存模型 | 第 9 章 |
+| Ren et al. (ZeRO-Offload) | 2021 · <em>USENIX ATC</em> | 将优化器数据与更新迁往 CPU 扩增 $$10\times$$ 规模 | 第 9 章 |
+| Dettmers / Xiao (INT8) | 2022 <em>NeurIPS</em> / 2023 <em>ICML</em> | 发现 $$6.7\text{B}+$$ 系统离群值与 SmoothQuant 迁移机制 | 第 9 章 |
+| Dao et al. (FlashAttention) | 2022 · <em>NeurIPS</em> | HBM–SRAM 分块计算彻底消除注意力访存墙 | 第 10、11 章 |
+| Yu et al. (Orca) | 2022 · <em>OSDI</em> | 发明 Iteration-Level 连续批处理调度机制 | 第 10 章 |
+| Kwon / Zheng (vLLM / SGLang) | 2023 <em>SOSP</em> / 2024 <em>NeurIPS</em> | PagedAttention 分页机制与 RadixAttention 前缀树 | 第 10、15 章 |
+| Zhong / Qin (PD Disagg) | 2024 <em>OSDI</em> / 2025 <em>FAST</em> | DistServe / Mooncake Prefill-Decode 解耦与分布式 KV 池 | 第 10 章 |
+| Narayanan et al. (Megatron) | 2021 · <em>SC</em> | 系统量化 TP/PP/DP 跨机交互吞吐规律 | 第 11 章 |
+| Zhao / Liu (FSDP / Ring CP) | 2023 <em>VLDB</em> / 2024 <em>ICLR</em> | 异步参数预取与环形 P2P 长上下文通信完全重叠 | 第 11 章 |
+| Espeholt et al. (IMPALA) | 2018 · <em>ICML</em> | 确立 Actor-Learner 异步解耦流水与 V-trace 纠偏 | 第 13、14 章 |
+| Sheng et al. (HybridFlow/VeRL) | 2025 · <em>EuroSys</em> | 单/多混合控制器架构成为通用 RLHF 系统基准 | 第 14、15 章 |
+| Fu et al. (AReaL) | 2025 · <em>NeurIPS</em> | 全异步生产—消费流、Partial Rollout 与陈旧感知 PPO | 第 13–15 章 |
+| DeepSeek-V3/V3.2, Kimi, slime | 2024–2026 · Tech Reports | 块级 FP8、R3/IcePop、APRIL、TITO 与 CUDA IPC 分桶落地 | 全书多章 |

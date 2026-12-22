@@ -57,6 +57,22 @@
 
 {% endhint %}
 
+{% hint style="info" %}
+**同行评审文献原文摘录：Micikevicius et al. (<em>ICLR</em>, 2018), Rajbhandari et al. (<em>SC</em>, 2020) & Ren et al. (<em>USENIX ATC</em>, 2021)**
+
+<strong>原文摘录 1（ICLR 2018，混合精度 FP32 主权重必要性）：</strong>
+\begin{quote}\small\itshape
+``In order to match the accuracy of the FP32 networks, an FP32 master copy of weights is maintained and updated with the weight gradient during the optimizer step... updating FP16 weights results in 80% relative accuracy loss.''
+\end{quote}
+<strong>原文摘录 2（SC 2020，ZeRO $$16\Psi$$ 静态显存定式与 ATC 2021 ZeRO-Offload 卸载范式）：</strong>
+\begin{quote}\small\itshape
+``Mixed precision training of a model with $$\Psi$$ parameters using Adam requires enough memory to hold an fp16 copy of the parameters and the gradients... In total, this results in $$2\Psi + 2\Psi + K\Psi = 16\Psi$$ bytes of memory requirement.'' \\
+``ZeRO-Offload changes the large model training landscape by making large model training accessible to nearly everyone. It can train models with over 13 billion parameters on a single GPU, a 10x increase in size... by offloading data and compute to CPU.''
+\end{quote}
+<strong>核心中文意译：</strong>三篇经系统与机器学习顶会同行评审的基石工作先后确立了现代大模型训练的物理底座：不留 FP32 主权重拷贝直接在低精度上更新会导致多达 $$80\%$$ 的相对精度崩塌；标准混合精度 Adam 需要 $$2\Psi+2\Psi+12\Psi=16\Psi$$ 字节；而将暂不参算的优化器数据与更新迁往 CPU 内存，即可将单卡可训规模骤然拓宽 $$10\times$$。
+
+{% endhint %}
+
 ### 不考虑 CPU Offload 时，GRPO 显存里有几个模型？
 
 对比早期的 PPO，GRPO 首先彻底砍掉了 $$\mathbf{16\Psi}$$ 的独立可训练 Critic（Value）模型，又在 RLVR 场景中以确定性规则验证器替代了 $$\mathbf{2\Psi}$$ 的独立 Reward Model。此时，围绕 GRPO 生命周期的核心角色只剩下三个：<strong>Actor（策略训练模型）</strong>、<strong>Reference（参考模型）</strong> 与 <strong>Rollout（推理采样引擎）</strong>。根据工程架构成熟度不同，显存中实际同时驻留的模型副本数分为三种典型情形（图 9.1）：
@@ -158,6 +174,21 @@ CPU Offload 并非免费的午餐，它的物理上限卡在 <strong>PCIe 双向
 | 硬件架构代际依赖 | Turing/Ampere（A100）至 Hopper 均原生加速 INT8 Tensor Core | <strong>需 Ada/Hopper（H100/H800/H200）及 Blackwell</strong> 才具备硬件原生 FP8 Tensor Core |
 | 对 RL 训推一致性冲击 | 较严重（尤其 W4A16/INT8 易引发 MoE 路由大量翻转，KL 漂移大） | <strong>显著温和</strong>（尤其与训练同启用块级 FP8 时，两引擎精度落差极小） |
 
+{% hint style="info" %}
+**同行评审文献原文摘录：Dettmers et al. (<em>NeurIPS</em>, 2022) & Xiao et al. (<em>ICML</em>, 2023)**
+
+<strong>原文摘录 1（NeurIPS 2022，LLM.int8() 离群值爆发尺度定律）：</strong>
+\begin{quote}\small\itshape
+``...mixed-precision decomposition scheme, which isolates the outlier feature dimensions into a 16-bit matrix multiplication while still more than 99.9% of values are multiplied in 8-bit... once systematic outliers occur at a scale of 6.7B parameters, regular quantization methods fail, while LLM.int8() maintains 16-bit accuracy.''
+\end{quote}
+<strong>原文摘录 2（ICML 2023，SmoothQuant 离线平滑校准动机）：</strong>
+\begin{quote}\small\itshape
+``The scale of outliers in activations is $$\sim$$100$$\times$$ larger than most activation values... SmoothQuant smooths the activation outliers by offline migrating the quantization difficulty from activations to weights with a mathematically equivalent transformation.''
+\end{quote}
+<strong>核心中文意译：</strong>一旦语言模型参数跨过 $$6.7\text{B}$$ 门槛，少量激活特征通道会系统性浮现高达正常信号 $$\sim 100\times$$ 的尖峰离群值（Outlier），令传统均匀整数量化（INT8）全面瘫痪；要么借助混精度拆解或离线校准集迁移难度（难以适应 RL 权重步步刷新），要么转向拥有指数浮点的分块 `FP8` 在线量化彻底化解动态范围瓶颈。
+
+{% endhint %}
+
 ### 工业界实战：训推各自到底用什么精度？
 
 结合硬件平台与 RL 特殊性，当前（2025–2026）大模型 RL 的标准精度栈高度清晰：
@@ -182,19 +213,19 @@ CPU Offload 并非免费的午餐，它的物理上限卡在 <strong>PCIe 双向
 {% endhint %}
 
 {% hint style="success" %}
-**动手试试：快速估算 GRPO 单卡显存与 INT8/FP8 离群值量化误差实测**
+**动手试试：实验 A —— GRPO 显存精算与 BF16“参数原地冻死”比特级对照**
 
-下面第一段函数核对不同部署与 Offload 配置下的单卡静态/激活显存，第二段直接用纯 Python 还原第 2 节直觉框里的离群激活 `+100.0` 现场：
+第一段核对不同部署与 Offload 配置下的单卡显存，随后用 IEEE-754 BF16 舍入函数跑完 2000 步微弱 RL 梯度（$$\Delta w = -3\times 10^{-6}/\text{步}$$），亲眼验证为什么训练必须保留 $$4\Psi$$ FP32 主权重：
 
 ```python
-import math
+import struct
 
 def estimate_grpo_vram_gb(
     params_b: float, num_gpus: int, batch_tokens: int,
     hidden_dim: int = 8192, num_layers: int = 80,
     with_kl_ref: bool = True, shared_rollout: bool = True, cpu_offload_adam: bool = False,
 ):
-    psi_gb = params_b * 1.0  # 1B 个 1-byte 元素 = 1 GB (近似 1e9)
+    psi_gb = params_b * 1.0  # 1B 个 1-byte 元素 = 1 GB
     actor_weights = 2 * psi_gb
     actor_states = 0.0 if cpu_offload_adam else 14 * psi_gb  # grad(2)+master(4)+adam(8)
     ref_mem = 0.0 if (not with_kl_ref or cpu_offload_adam) else 2 * psi_gb
@@ -203,29 +234,58 @@ def estimate_grpo_vram_gb(
     act_gpu = (batch_tokens * hidden_dim * num_layers * 2) / (1024**3) * 0.25
     return static_gpu, act_gpu, static_gpu + act_gpu
 
-def compare_int8_vs_fp8_outlier():
-    vals = [0.05, -0.08, 0.12, -0.15, 0.23, 0.03, -0.04, 100.0]  # 末尾混入通道离群巨兽 +100
-    s_int8 = max(abs(v) for v in vals) / 127.0
-    q_int8 = [round(v / s_int8) * s_int8 for v in vals]
-    def q_fp8_e4m3(v):
-        e = max(-6, min(8, math.floor(math.log2(abs(v)))))
-        step = (2.0 ** e) / 8.0                      # E4M3 含 3-bit 尾数: 每倍频程切 8 格
-        return math.copysign(round(abs(v) / step) * step, v)
-    return s_int8, q_int8, [q_fp8_e4m3(v) for v in vals]
+def to_bf16(x: float) -> float:
+    b = struct.unpack(">I", struct.pack(">f", x))[0]
+    b = (b + 0x7FFF + ((b >> 16) & 1)) & 0xFFFF0000
+    return struct.unpack(">f", struct.pack(">I", b))[0]
 
 for cfg in [(False, True, False), (True, True, False), (True, False, False), (True, True, True)]:
     s, a, tot = estimate_grpo_vram_gb(72, 8, 16384, shared_rollout=cfg[0], with_kl_ref=cfg[1], cpu_offload_adam=cfg[2])
     print(f"shared={cfg[0]}, ref={cfg[1]}, offload={cfg[2]} -> static={s:.1f}GB, total={tot:.1f}GB/GPU")
+
+w_pure_bf16, w_master_fp32 = 1.0, 1.0
+for _ in range(2000):
+    w_pure_bf16 = to_bf16(w_pure_bf16 - 3e-6)  # 每次微小更新皆不足 BF16 ULP 一半，被直接吞零!
+    w_master_fp32 -= 3e-6
+print(f"2000步后: 纯BF16={w_pure_bf16:.6f} | FP32主账本->BF16={to_bf16(w_master_fp32):.6f}")
 ```
 
-<strong>代码逐行拆解</strong>：第 8–12 行把 $$16\Psi$$ 静态公式写进四行账本——只要打开 `shared_rollout=True`（如 SGLang `sleep/wake` CUDA IPC 复用）就把 `rollout_mem` 清零，打开 `with_kl_ref=False`（如 DAPO/GSPO 去 KL）就把 `ref_mem` 清零，打开 `cpu_offload_adam=True` 就把 $$14\Psi$$ 优化器主权重账本移去 Host DRAM；第 16–24 行对比均匀定点数 `INT8`（全张量共享单一死步长 `s_int8 = max/127`）与带对数指数位的 `FP8 E4M3`（按每个值自身所处 2 的幂区间动态调整 `step = (2**e)/8`）。
+<strong>代码逐行拆解</strong>：第 7–13 行把 $$16\Psi$$ 静态公式写成清晰开关——打开 `shared_rollout` 消除 $$2\Psi$$ 独立推理副本，打开 `cpu_offload_adam` 把 $$14\Psi$$ 状态迁往主机内存；第 16–28 行精确按 7-bit 尾数截断模拟 2000 步微弱 RL 策略更新。
 
 {% endhint %}
 
 {% hint style="success" %}
-**对照实验与结果实证：真实实测账本对照与 DeepSeek-V3 FP8 精度基准**
+**动手试试：实验 B —— 通道离群巨兽（`+100.0`）下 INT8 vs FP8 E4M3 量化对比**
 
-实际执行上面两段核对代码后，8 卡集群与离群激活量化对比结果如下：
+紧接着用纯 Python 复现第 2 节直觉框中仅混入 1 个 `+100.0` 离群值时，INT8 线性缩放尺如何将全部正常信号归零，而 FP8 对数尾数如何保全小数细节：
+
+```python
+import math
+
+vals = [0.05, -0.08, 0.12, -0.15, 0.23, 0.03, -0.04, 100.0]
+s_int8 = max(abs(v) for v in vals) / 127.0
+q_int8 = [round(v / s_int8) * s_int8 for v in vals]
+
+def q_fp8_e4m3(v):
+    e = max(-6, min(8, math.floor(math.log2(abs(v)))))
+    step = (2.0 ** e) / 8.0                                  # E4M3 3-bit 尾数: 每倍频程切 8 格
+    return math.copysign(round(abs(v) / step) * step, v)
+
+q_fp8 = [q_fp8_e4m3(v) for v in vals]
+err_int8 = sum(abs(v - q) / abs(v) for v, q in zip(vals[:-1], q_int8[:-1])) / 7
+err_fp8 = sum(abs(v - q) / abs(v) for v, q in zip(vals[:-1], q_fp8[:-1])) / 7
+print(f"INT8 scale={s_int8:.4f}, normal_zeros={sum(q==0 for q in q_int8[:-1])}/7, rel_err={err_int8*100:.2f}%")
+print(f"FP8  zeros={sum(q==0 for q in q_fp8[:-1])}/7, rel_err={err_fp8*100:.2f}%")
+```
+
+<strong>代码逐行拆解</strong>：第 4 行 `s_int8 = max/127` 被尾部 `100.0` 强撑至 `0.7874`；而第 7–10 行 `q_fp8_e4m3` 为每个元素自动按 `log2` 选择匹配倍频程的局部步长 `step`，从而无需离线平滑即可同时高保真表示 `0.03` 与 `100.0`。
+
+{% endhint %}
+
+{% hint style="success" %}
+**对照实验与结果实证：真实显存账本、BF16 冻结与离群量化三重实测对照**
+
+本地实际运行上面两段代码，并与 DeepSeek-V3 工业基准对照：
 
   - <strong>实验一（72B GRPO 8$$\times$$GPU 静态与总显存实算）</strong>：
 
@@ -235,7 +295,9 @@ for cfg in [(False, True, False), (True, True, False), (True, False, False), (Tr
 
     3.  共卡 + 全量 CPU Offload：<strong>`18.0 GB/卡`</strong>（总含激活仅 `23.0 GB`，<strong>静态模型显存整整削减 $$90.0\%$$！</strong>），单机 8 卡瞬间留出 $$>55\text{ GB/卡}$$ 给超长上下文 KV 池。
 
-  - <strong>实验二（`+100.0` 离群通道下的 INT8 vs FP8 E4M3 实测）</strong>：当张量中仅混入 1 个 `+100.0` 离群值时，INT8 缩放步长被迫撑大到 `0.7874`（截断下限 `0.3937`），导致 <strong>7 个正常小激活（$$<0.25$$）中有 $$\mathbf{7/7}$$ 全部下溢归零（平均相对误差 $$\mathbf{100.00\%}$$！）</strong>；而 FP8 E4M3 仍有 <strong>$$\mathbf{0/7}$$ 归零，小信号平均相对误差仅 $$\mathbf{2.43\%}$$</strong>（如 `0.120 -> 0.117`，`0.030 -> 0.029`）。
+  - <strong>实验二（纯 BF16 更新 vs $$4\Psi$$ FP32 主账本实测）</strong>：连续 2,000 步 $$\Delta w = -3\times 10^{-6}$$ 微弱 RL 更新后（理想值 $$0.994000$$），无主账本直接修改 BF16 权重的结果竟<strong>原地冻死在 $$\mathbf{1.000000}$$（零进度！）</strong>，而由 FP32 主账本累计再刷回的结果平滑降为 <strong>$$\mathbf{0.992188}$$</strong>。
+
+  - <strong>实验三（`+100.0` 离群通道下的 INT8 vs FP8 E4M3 实测）</strong>：当张量中仅混入 1 个 `+100.0` 离群值时，INT8 缩放步长被迫撑大到 `0.7874`（截断下限 `0.3937`），导致 <strong>7 个正常小激活（$$<0.25$$）中有 $$\mathbf{7/7}$$ 全部下溢归零（平均相对误差 $$\mathbf{100.00\%}$$！）</strong>；而 FP8 E4M3 仍有 <strong>$$\mathbf{0/7}$$ 归零，小信号平均相对误差仅 $$\mathbf{2.43\%}$$</strong>（如 `0.120 -> 0.117`，`0.030 -> 0.029`）。
 
   - <strong>工业大模型参考</strong>：DeepSeek-V3（arXiv:2412.19437, 2024）在 $$1\times 128$$ / $$128\times 128$$ 分块 E4M3 FP8 训练下与全 BF16 基线的相对 Loss 差异始终控制在 <strong>$$<0.25\%$$</strong> 以内，同时在 RL 推理端配合在线分块更新彻底免除了 SmoothQuant 离线校准负担。
 
@@ -272,8 +334,16 @@ for cfg in [(False, True, False), (True, True, False), (True, False, False), (Tr
 
 ## 延伸阅读
 
-  - Rajbhandari, S., et al. <em>ZeRO-Offload: Democratizing Billion-Scale Model Training</em>. USENIX ATC, 2021.
+  - <strong>[Peer-Reviewed · 混合精度基石]</strong> Micikevicius, P., et al. <em>Mixed Precision Training</em>. ICLR, 2018.
 
-  - DeepSeek-AI. <em>DeepSeek-V3 Technical Report (Fine-Grained FP8 Mixed-Precision Training)</em>. arXiv:2412.19437, 2024.
+  - <strong>[Peer-Reviewed · 显存分片公式]</strong> Rajbhandari, S., Rasley, J., Ruwase, O., & He, Y. <em>ZeRO: Memory Optimizations Toward Training Trillion Parameter Models</em>. SC, 2020.
 
-  - Micikevicius, P., et al. <em>FP8 Formats for Deep Learning</em>. arXiv:2209.05433, 2022.
+  - <strong>[Peer-Reviewed · Host 卸载]</strong> Ren, J., Rajbhandari, S., et al. <em>ZeRO-Offload: Democratizing Billion-Scale Model Training</em>. USENIX ATC, 2021.
+
+  - <strong>[Peer-Reviewed · 离群特征发现]</strong> Dettmers, T., Lewis, M., Belkada, Y., & Zettlemoyer, L. <em>LLM.int8(): 8-bit Matrix Multiplication for Transformers at Scale</em>. NeurIPS, 2022.
+
+  - <strong>[Peer-Reviewed · 平滑量化]</strong> Xiao, G., et al. <em>SmoothQuant: Accurate and Efficient Post-Training Quantization for Large Language Models</em>. ICML, 2023.
+
+  - <strong>[FP8 格式规范]</strong> Micikevicius, P., et al. <em>FP8 Formats for Deep Learning</em>. arXiv:2209.05433, 2022.
+
+  - <strong>[Landmark Tech Report · 块级 FP8 训推]</strong> DeepSeek-AI. <em>DeepSeek-V3 Technical Report (Fine-Grained FP8 Mixed-Precision Training)</em>. arXiv:2412.19437, 2024.

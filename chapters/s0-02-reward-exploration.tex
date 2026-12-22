@@ -61,6 +61,12 @@
   \item \textbf{奖励均值居中与裁剪}：Bradley-Terry 损失只约束差值 $r(y_w)-r(y_l)$，对绝对平移不变，因此常增加正则项 $\lambda (r(y_w)+r(y_l))^2$ 将均值锚定在 0 附近，避免跨任务绝对尺度漂移；同时用模型集合（RM Ensemble）惩罚不确定性高的 OOD 区域。
 \end{itemize}
 
+\begin{sourcequote}[（奖励模型过度优化的古德哈特陷阱：Gao, Schulman \& Hilton, \emph{ICML}, 2023）]
+\emph{“Because the reward model is an imperfect proxy, optimizing its value too much can hinder ground truth performance, in accordance with Goodhart's law.”}
+
+\textbf{译注}：任何训练出来的裁判模型都只是人类真实口味的“不完美代理指标”。OpenAI 2023 年在 \emph{ICML} 的缩放定律研究证明：当策略往代理 RM 得分逼得太猛、KL 偏离太大时，代理分数仍在直线攀升，人类真实好评率却会像“古德哈特定律”预言的那样掉头暴跌。
+\end{sourcequote}
+
 \subsection{可验证推理场景（RLVR）：数学、代码与格式约束}
 
 在数学竞赛（AIME/MATH）、代码生成（LiveCodeBench/CF）、形式化证明（Lean4）等任务中，\textbf{基于规则与沙箱的确定性验证器（Verifiable Rewards）}替代了神经网络 RM（DeepSeek-R1-Zero 证明了其威力）：
@@ -96,13 +102,33 @@
 \end{tabularx}
 \end{center}
 
-DeepSeek-R1 技术报告明确指出，大规模 RL 实践中放弃了神经 PRM（与蒙特卡洛树搜索 MCTS），原因在于通用推理的“单步正确性”极难定义，且一旦引入参数化 PRM，模型会迅速学会迎合 PRM 的表面步骤特征（比如不断重复看似严谨的过渡句）来刷中间分，形成严重的 Reward Hacking。
+DeepSeek-R1 技术报告明确指出，大规模 RL 实践中放弃了神经 PRM（与蒙特卡洛树搜索 MCTS），原因在于通用推理的“单步正确性”极难定义，且一旦引入参数化 PRM，模型会迅速学会迎合 PRM 的表面步骤特征（比如不断重复看似严谨的过渡句）来刷中间分，形成严重的 Reward Hacking；但在精标数学数据集（如 PRM800K）上，过程监督依然展示了极高的步级检错上限。
+
+\begin{sourcequote}[（步骤级过程监督的精度上限：Lightman et al., \emph{ICLR}, 2024）]
+\emph{“We conduct our own investigation, finding that process supervision significantly outperforms outcome supervision for training models to solve problems from the challenging MATH dataset. Our process-supervised model solves 78\% of problems from a representative subset of the MATH test set.”}
+
+\textbf{译注}：当推理步骤边界清晰且有高质量人工步级标注时（如数学解答 PRM800K），过程奖励模型（PRM）能把定位精度发挥到极致，在高难 MATH 测试集上达到 78\% 求解率；但在无边界通用长思维链 RL 训练中，则必须警惕策略模型反向利用神经 PRM 的脆弱特征来刷分。
+\end{sourcequote}
 
 \subsection{多轮 Agentic 场景的 Reward 与 PBRS}
 
 在工具调用、代码库修复（SWE）、GUI/浏览器操作等 Agentic RL 场景中，单条轨迹长达数十轮交互、消耗海量沙箱 I/O，纯靠第 $N$ 轮终局 $0/1$ 奖励往往导致冷启动失败（前几千步几乎全错、梯度的信噪比为零）。工程上需要结合\textbf{过程里程碑奖励}，但直接乱加中间奖励极易破坏最优策略（例如给“调用搜索工具 +0.1”，模型就会无限循环调搜索而不回答！）。
 
-解决此问题的理论基石是 \textbf{Potential-Based Reward Shaping（PBRS，基于势能的奖励塑形）}（Ng et al., 1999）：
+解决此问题的理论基石是 \textbf{Potential-Based Reward Shaping（PBRS，基于势能的奖励塑形）}（Ng et al., 1999）。在看公式之前，先通过图~\ref{s0-02:fig-pbrs-climb} 理解为什么“直接给消除报错发奖金”会被聪明过头的 Agent 刷成漏洞，而“按当前海拔差发奖”却绝对防刷分：
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[
+  box/.style={draw, rounded corners, fill=#1, minimum height=1.35cm, align=left, font=\scriptsize},
+  >=Stealth]
+  \node[box=red!8, minimum width=5.6cm] (bad) at (0, 0) {\textbf{错误设计：每修好 1 个报错就给 $+0.3$}\\Agent 发现刷分捷径：改好 $\to$ 故意改坏 $\to$ 再改好\\循环折返 5 趟就能白赚 $+1.5$（比做完题还高!）};
+  \node[box=green!10, minimum width=5.8cm] (good) at (6.3, 0) {\textbf{PBRS：仅奖“新旧状态海拔差” $\Phi(s')-\Phi(s)$}\\改好 $+0.25$，故意改坏倒扣 $-0.25$，再改好 $+0.25$\\沿任意环路折返净收益恒 $=0$，终局必守最优解!};
+  \draw[->, thick] (bad.east) -- (good.west);
+\end{tikzpicture}
+\caption{Agentic 过程激励防刷分对照：非势能奖励会诱发“破坏-修复”死循环刷分，PBRS 势能差分让绕圈净收益严格归零}
+\label{s0-02:fig-pbrs-climb}
+\end{figure}
+
 \begin{keypoint}
 定义状态势能函数 $\Phi(s)$（例如在编程 Agent 中，$\Phi(s)$ 表示当前通过的单元测试比例或编译错误消除度）。将每步塑形奖励定义为：
 \[
@@ -114,6 +140,12 @@ F(s_t, a_t, s_{t+1}) = \gamma \Phi(s_{t+1}) - \Phi(s_t)
 \]
 当 $\gamma=1$ 且终态势能 $\Phi(s_T)=0$（或吸收态统一归零）时，总回报增量恒为零：模型无法通过“来回刷中间状态（先破坏再修复）”白嫖分数！
 \end{keypoint}
+
+\begin{sourcequote}[（PBRS 最优策略不变性定理：Ng, Harada \& Russell, \emph{ICML}, 1999）]
+\emph{“$F(s_1, a_1, s_2) + \dots + F(s_n, a_n, s_1) = 0$, and we have eliminated the problem of cycles that `distract' the agent... every optimal policy in $M'$ will also be an optimal policy in $M$ (and vice versa).”}
+
+\textbf{译注}：1999 年 Ng 等人在 \emph{ICML} 严格证明：$F=\gamma\Phi(s')-\Phi(s)$ 不仅是“足够好用的经验技巧”，而且是在没有额外先验下\textbf{唯一能彻底封死转圈分心（Cycles）、且与原任务最优解集合充要等价}的数学形式。
+\end{sourcequote}
 
 \begin{intuition}[：用“爬山净海拔差”秒懂 PBRS 为什么刷不了分]
 你可以把状态势能 $\Phi(s)$ 想象成爬山时的\textbf{当前海拔高度}。无论你从山脚（$0$ 米）老老实实一口气爬到山顶（$1000$ 米），还是为了骗计步器在 $800$ 米和 $200$ 米之间上上下下折返十趟最后再登顶，沿途所有“爬高一步的净收益”加起来就像望远镜套筒收合一样（\emph{Telescoping Sum}，前一项的 $+\Phi(s_1)$ 和后一项的 $-\Phi(s_1)$ 互相抵消），最终净增海拔永远只等于 $\Phi(\text{终点}) - \Phi(\text{起点}) = 1000$ 米！因此模型每走近正确答案一步就能立刻尝到甜头，却一分钱也多讹不到。
@@ -229,6 +261,14 @@ def agentic_turn_pbrs(prev_pass_rate: float, curr_pass_rate: float,
     \end{itemize}
 \end{enumerate}
 
+\begin{sourcequote}[（测试期算力与无偏 $\text{pass@}k$：Snell et al., \emph{ICLR}, 2025；Chen et al., 2021）]
+\emph{“Using this compute-optimal strategy, we can improve the efficiency of test-time compute scaling for math reasoning problems by more than $4\times$ compared to a best-of-$N$ baseline. Additionally, in a FLOPs-matched evaluation, we find that... test-time compute can be used to outperform a $14\times$ larger model.”} —— C. Snell et al., \emph{ICLR} 2025
+
+\emph{“Evaluating $\text{pass}@k$ in an unbiased way with any number of samples $n$ is important for fair comparison. For example, estimating $\text{pass}@k$ with $1 - (1 - \hat{p})^k$... results in a consistent underestimate.”} —— M. Chen et al., \emph{Codex} (2021)
+
+\textbf{译注}：按题目难度自适应分配测试时思考算力，比傻抽 $N$ 次省 $4\times$ 算力，甚至能用小模型赢过参数量大 $14\times$ 的巨头；而在评估这批测试期样本时，必须使用 Chen 等人提出的无偏超几何分布组合估计量。
+\end{sourcequote}
+
 \begin{tryit}[：无偏 $\text{pass@}k$ 评估器与 5 步组合推理概率计算代码]
 评估 Test-Time Scaling 时，严禁用有偏的 $1 - (1 - c/n)^k$ 代替无偏组合公式，下面几行脚本即可验证两者差距与组合放大威力：
 \begin{lstlisting}[language=Python]
@@ -335,7 +375,13 @@ print("5步串联 ProRL(p=0.75) pass@16:", f"{1 - (1 - 0.75**5)**16:.2%}")
 \section*{延伸阅读}
 \addcontentsline{toc}{section}{延伸阅读}
 \begin{itemize}
-  \item A. Y. Ng, D. Harada, S. Russell. \textit{Policy Invariance Under Reward Transformations: Theory and Application to Reward Shaping}. ICML 1999.
-  \item DeepSeek-AI. \textit{DeepSeek-R1: Incentivizing Reasoning Capability in LLMs via Reinforcement Learning}. arXiv:2501.12948, 2025.
-  \item C. Snell et al. \textit{Scaling LLM Test-Time Compute Optimally can be More Effective than Scaling Model Parameters}. arXiv:2408.03314, 2024.
+  \item \textbf{[Peer-Reviewed · Biometrika 1952]} R. A. Bradley, M. E. Terry. \emph{Rank Analysis of Incomplete Block Designs: I. The Method of Paired Comparisons}. \emph{Biometrika}, 39(3/4):324--345, 1952.
+  \item \textbf{[Peer-Reviewed · ICML 1999]} A. Y. Ng, D. Harada, S. Russell. \emph{Policy Invariance Under Reward Transformations: Theory and Application to Reward Shaping}. ICML, 1999.
+  \item \textbf{[Peer-Reviewed · NeurIPS 2022]} L. Ouyang et al. \emph{Training language models to follow instructions with human feedback}. NeurIPS, 2022.
+  \item \textbf{[Peer-Reviewed · ICML 2023]} L. Gao, J. Schulman, J. Hilton. \emph{Scaling Laws for Reward Model Overoptimization}. ICML, 2023.
+  \item \textbf{[Peer-Reviewed · ICLR 2024]} H. Lightman et al. \emph{Let's Verify Step by Step}. ICLR, 2024.
+  \item \textbf{[Peer-Reviewed · ICLR 2025]} C. Snell, J. Lee, K. Xu, A. Kumar. \emph{Scaling LLM Test-Time Compute Optimally can be More Effective than Scaling Parameters for Reasoning}. ICLR, 2025.
+  \item \textbf{[Peer-Reviewed · Nature 2025]} DeepSeek-AI. \emph{DeepSeek-R1 incentivizes reasoning in LLMs through reinforcement learning}. \emph{Nature}, 645(8081), 2025.
+  \item \textbf{[Peer-Reviewed · NeurIPS 2025]} M. Liu et al. \emph{ProRL: Prolonged Reinforcement Learning Expands Reasoning Boundaries in Large Language Models}. NeurIPS, 2025.
+  \item \textbf{[Landmark Tech Report · 2021]} M. Chen et al. \emph{Evaluating Large Language Models Trained on Code} ($\text{pass@}k$ unbiased estimator). arXiv:2107.03374, 2021.
 \end{itemize}

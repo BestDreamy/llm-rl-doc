@@ -61,7 +61,13 @@
 
 ## 尖峰对决：RL 只是“圈出老本”，还是能真拓宽能力边界？
 
-这是 2025–2026 年 RLVR 领域最核心、也最容易吵翻天的理论交锋。有人嘲讽 RL“根本没教模型任何新知识，只是把本来就知道的答案抽出来”；也有人拿出数千步训练曲线反击说模型真的攻克了过去连蒙 256 次都零命中的难题。讨论之前，必须先统一衡量尺子——<strong>$$\text{pass@}k$$ 曲线与新颖路径发现能力</strong>：
+这是 2025–2026 年 RLVR 领域最核心、也最容易吵翻天的理论交锋。有人嘲讽 RL“根本没教模型任何新知识，只是把本来就知道的答案抽出来”；也有人拿出数千步训练曲线反击说模型真的攻克了过去连蒙 256 次都零命中的难题。先看图 8.2，两张图直接揭示两派看似水火不容的真相：当模型只练“短周期单域死扣”时确实会压缩大 $$k$$ 覆盖；但一旦靠多任务 RL 把 5 个基础子步骤成功率各自从 $$0.10$$ 练到 $$0.75$$，整道 5 步奥赛题的一次成功概率会从 $$0.001\%$$ 暴涨两万多倍来到 $$23.73\%$$！
+
+![](assets/s3-02-reasoning-scaling-2.svg)
+
+*图 8.2　RL 能力边界激辩的数学统一视角：短周期纯浓缩路径会挤窄大 $$k$$，而长周期组合泛化靠指数乘法开辟新可达区*
+
+讨论这一边界问题时，领域内统一使用的测量尺子是 <strong>$$\text{pass@}k$$ 曲线</strong>：
 
 $$
 \text{pass@}k = 1 - \left( 1 - \hat{p}_{\text{correct}} \right)^k \quad \text{或无偏估计} \quad 1 - \frac{\binom{n-c}{k}}{\binom{n}{k}}
@@ -77,6 +83,15 @@ Yue 等人（2025，<em>Does RL Really Incentivize Reasoning Capacity in LLMs Be
 
   - <strong>机制归因</strong>：在传统数百步短周期 RLVR 中，策略梯度主要起<strong>概率质量浓缩（Sharpening）</strong>作用——它把原本就存在但分散在 Base 模型长尾中的“有效推理子路径”从 $$1\%$$ 提纯到 $$80\%$$，同时顺便压低了策略熵，导致许多非主流解法概率几乎降为零，反而使得大 $$k$$ 覆盖面略微收窄。而<strong>知识蒸馏（从更强教师 Distill）则能真正把大 $$k$$ 上限整条向上抬升</strong>。
 
+{% hint style="info" %}
+**同行评审文献原文摘录（短周期 RLVR 边界收敛观察：Yue et al., <em>NeurIPS</em> Oral, 2025）**
+
+<em>“We observe that while RLVR-trained models outperform their base models at smaller values of $$k$$ (e.g., $$k = 1$$), base models achieve higher pass@$$k$$ score when $$k$$ is large. Moreover, we observe that the reasoning capability boundary of LLMs often narrows as RLVR training progresses.”</em>
+
+<strong>译注</strong>：Yue 等人在 <em>NeurIPS</em> 2025 口头报告中揭示了一个犀利现象：常规短周期单域 RL 会让大模型的思路越走越“尖”，单次试水（$$k=1$$）极准，但拼几百次多样性（$$k=256$$）反而不如还没训过 RL 的基座。
+
+{% endhint %}
+
 ### 观点 B：突破上限假说（Compositional Discovery & Prolonged RL View）
 
 以 <strong>NVIDIA ProRL</strong>（Prolonged RL）以及一系列关于组合泛化（Compositional Generalization）与环境发现的工作为代表，研究者指出了 Yue 等人实验结论成立的隐含前提——<strong>训练步数太短、任务同质化、且受限于固定 Reference 惩罚过早停滞</strong>。当打破这些限制时，RL 确实能够在严格意义上<strong>拓展能力边界</strong>（令原本 Base 在可观测大 $$k$$ 下零命中 `0%` 的难题变为 `>0%`）：
@@ -86,6 +101,15 @@ Yue 等人（2025，<em>Does RL Really Incentivize Reasoning Capacity in LLMs Be
 2.  <strong>长周期突破熵墙（ProRL 实证）</strong>：NVIDIA ProRL 将 RL 持续训至 $$2000\sim 3000+$$ 步并动态释放 KL 锁链后，在多个高难度逻辑谜题、推理代码合成与多步骤 Reasoning Gym 任务上观测到：<strong>Base 模型即使在极大采样预算（如 $$k=256$$）下准确率仍为 $$0\%$$ 的实例中，ProRL 依然在 $$\text{pass@}1$$ 和 $$\text{pass@}k$$ 上录得显著正突破</strong>，且答案路径创造力指数（Creativity Index）相对 Base 显著上升。
 
 3.  <strong>环境真值交互驱动的新策略发现（Agentic Discovery）</strong>：纯文本数学题里模型只能和自己的先验对话；但在真实编译器/生物分子模拟器/代码执行器中，Agent 试错会不断从外界接收 <strong>Base 语料中从未包含的物理或系统规律状态转移</strong>，从而催生出类似 AlphaGo “第 37 手”的超分布策略迁移。
+
+{% hint style="info" %}
+**同行评审文献原文摘录（长周期 ProRL 突破基座天花板实证：Liu et al., <em>NeurIPS</em>, 2025）**
+
+<em>“In this work, we challenge prevailing assumptions by demonstrating that prolonged RL (ProRL) training can uncover novel reasoning strategies that are inaccessible to base models, even under extensive sampling... including scenarios where base models fail entirely regardless of the number of attempts.”</em>
+
+<strong>译注</strong>：NVIDIA 团队发表于 <em>NeurIPS</em> 2025 的 ProRL 直接给出针锋相对的强反例：只要解除 KL 橡皮筋锚定锁死并维持多任务持续探索训练到数千步，RL 完全可以解出基座模型无论抽多少次都彻底失败（0% 命中）的新型推理难题！
+
+{% endhint %}
 
 {% hint style="warning" %}
 **直觉解码：拼乐高积木的“指数乘法”与 ProRL 的“橡皮筋松绑术”**
@@ -121,11 +145,11 @@ Yue 等人（2025，<em>Does RL Really Incentivize Reasoning Capacity in LLMs Be
 
 2.  <strong>探索熵坍缩与优化器惯性硬化</strong>：固定 $$\epsilon$$ 上界剪裁迅速榨干低概率分叉词；Adam 二阶矩动量积累及固定难度题目反复过拟合令策略彻底僵化。
 
-为此，ProRL / ProRL v2 给出了一套高度可复用的 <strong>Scaling RL 训练边界六维配方</strong>（图 8.2）：
+为此，ProRL / ProRL v2 给出了一套高度可复用的 <strong>Scaling RL 训练边界六维配方</strong>（图 8.3）：
 
-![](assets/s3-02-reasoning-scaling-2.svg)
+![](assets/s3-02-reasoning-scaling-3.svg)
 
-*图 8.2　传统固定参考锚点 RL 与 ProRL 周期性重置 Reference Policy 对长程能力边界突破的差异示意*
+*图 8.3　传统固定参考锚点 RL 与 ProRL 周期性重置 Reference Policy 对长程能力边界突破的差异示意*
 
 1.  <strong>周期性 Reference Policy 与优化器状态重置（KL Reference Reset）</strong>：当监控到验证集性能停滞或 KL 值攀升逼近设定阈值时，将<strong>当前最新策略 $$\pi_\theta$$ 快照提升为全新的参考模型 $$\pi_{\text{ref}} \leftarrow \operatorname{stop\_grad}(\pi_\theta)$$</strong>，并同步清空 Adam 的一阶/二阶动量缓存（Optimizer State Reset）。这巧妙地把原本指向起点、随步数无限增大的全局刚性绳索，转化为只约束单周期局部平滑过渡的<strong>滑动信任域锚点</strong>，允许策略在不崩溃的前提下跨过多个分布盆地持续迁移！
 
@@ -173,17 +197,21 @@ class ProRLReferenceManager:
 {% endhint %}
 
 {% hint style="success" %}
-**对照实验与结果实证：Yue et al. (2025.04) vs NVIDIA ProRL / ProRL v2 (2025.05–08) 边界对比实证**
+**对照实验与结果实证：组合放大数学验算 + Yue et al. (2025) vs NVIDIA ProRL (2025) 边界实证**
 
-把两篇标杆研究放在同一个坐标尺度下对比，能一眼看清“短周期单域 RL”与“长周期多域解耦 ProRL”为什么得出截然不同的 $$\text{pass@}k$$ 边界结论：
+先用精确数值核验 5 步组合推理在单步准确率从 $$0.10$$ 提高到 $$0.75$$ 后的边界突破幅度，再把两篇 <em>NeurIPS</em> 2025 标杆实证放在统一坐标尺度下对照：
 
 ```bash
-# 实验 A (Yue et al., 2025 — 常规短周期单域 RLVR on MATH / AIME / LiveCodeBench):
+# 数值验算 (5 步串联异构推理任务):
+#   Base 基座 (单步成功率 p=0.10): 5步全对 p_seq = 0.001000% -> 即使抽样 k=256 次, pass@256 = 0.2557% (能力界外!)
+#   ProRL 后  (单步稳度升至 p=0.75): 5步全对 p_seq = 23.730469% -> 只需抽样 k=16 次,  pass@16  = 98.6890% (跨界突破!)
+
+# 实验 A (Yue et al., NeurIPS 2025 — 常规短周期单域 RLVR on MATH / AIME / LiveCodeBench):
 #   Qwen2.5-Base vs GRPO-RLVR (数百步, 固定 KL 锚点, 对称 Clip=0.2):
 #     pass@1  : RLVR 大幅领先 Base (概率质量高度集中到主路径)
 #     pass@256: Base 反超常规 RLVR! (低熵坍缩压缩了长尾分支, 未突破大 k 上限)
 
-# 实验 B (NVIDIA ProRL / ProRL v2, 2025 — 3,000+ 步 KL Reset + 多域 Task Mixing, Nemotron-Research-Reasoning-Qwen-1.5B):
+# 实验 B (NVIDIA ProRL / ProRL v2, NeurIPS 2025 — 3,000+ 步 KL Reset + 多域 Task Mixing):
 #   在 5 类推理与 Reasoning Gym 基准上评估 pass@1 与 pass@128:
 #     不仅 pass@1 大幅领先同基座短 RL 模型, 在多项推理难题与代码任务上 pass@128 同样严格超越 Base!
 #     甚至在 Base 采样 k=256 次仍 0% 命中的高阶组合新题上, ProRL v2 依然打出了稳定正成功率!
@@ -239,8 +267,18 @@ class ProRLReferenceManager:
 
 ## 延伸阅读
 
-  - Yue, Y., et al. <em>Does Reinforcement Learning Really Incentivize Reasoning Capacity in LLMs Beyond the Base Model?</em> arXiv:2504.13837, 2025.
+  - <strong>[Peer-Reviewed · NeurIPS 2022]</strong> J. Wei et al. <em>Chain-of-Thought Prompting Elicits Reasoning in Large Language Models</em>. NeurIPS, 2022.
 
-  - Liu, M., et al. (NVIDIA). <em>ProRL: Prolonged Reinforcement Learning Expands Reasoning Boundaries in Large Language Models</em>. arXiv:2505.24864, 2025 (and <em>ProRL v2</em>, 2025).
+  - <strong>[Peer-Reviewed · ICLR 2025]</strong> C. Snell, J. Lee, K. Xu, A. Kumar. <em>Scaling LLM Test-Time Compute Optimally can be More Effective than Scaling Parameters for Reasoning</em>. ICLR, 2025.
 
-  - Gandhi, K., et al. <em>Cognitive Behaviors that Enable Self-Improving Reasoners, or, Four Habits of Highly Effective STaRs</em>. 2025.
+  - <strong>[Peer-Reviewed · Nature 2025]</strong> DeepSeek-AI. <em>DeepSeek-R1 incentivizes reasoning in LLMs through reinforcement learning</em>. <em>Nature</em>, 645(8081), 2025.
+
+  - <strong>[Peer-Reviewed · NeurIPS 2025 Oral]</strong> Y. Yue et al. <em>Does Reinforcement Learning Really Incentivize Reasoning Capacity in LLMs Beyond the Base Model?</em> NeurIPS, 2025 (arXiv:2504.13837).
+
+  - <strong>[Peer-Reviewed · NeurIPS 2025]</strong> M. Liu et al. (NVIDIA). <em>ProRL: Prolonged Reinforcement Learning Expands Reasoning Boundaries in Large Language Models</em>. NeurIPS, 2025 (arXiv:2505.24864, 及 <em>ProRL v2</em>).
+
+  - <strong>[Peer-Reviewed · NeurIPS 2025]</strong> Q. Yu et al. <em>DAPO: An Open-Source LLM Reinforcement Learning System at Scale</em>. NeurIPS, 2025.
+
+  - <strong>[Landmark Tech Report · 2021]</strong> M. Chen et al. <em>Evaluating Large Language Models Trained on Code</em> ($$\text{pass@}k$$ unbiased estimator). arXiv:2107.03374, 2021.
+
+  - <strong>[Frontier Preprint · 2025]</strong> K. Gandhi et al. <em>Cognitive Behaviors that Enable Self-Improving Reasoners, or, Four Habits of Highly Effective STaRs</em>. arXiv:2503.01307, 2025.

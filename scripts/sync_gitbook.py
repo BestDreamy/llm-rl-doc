@@ -25,6 +25,7 @@ BOXES = {
     "tryit": ("success", "动手试试"),
     "timeline": ("warning", "技术年轮：新旧概念图谱"),
     "experiment": ("success", "对照实验与结果实证"),
+    "sourcequote": ("info", "同行评审文献原文摘录"),
     "pitfall": ("danger", "常见误区"),
 }
 

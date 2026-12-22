@@ -1,32 +1,16 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="820" height="290" viewBox="0 0 820 290">
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="235" viewBox="0 0 820 235">
 <defs><marker id="arr" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#374151"/></marker></defs>
-<title>Trust Region Evolution</title>
-<rect width="820" height="290" fill="#ffffff" rx="6"/>
-<rect x="20" y="55" width="178" height="175" rx="8" fill="#f3f4f6" stroke="#4b5563" stroke-width="1.6"/>
-<text x="109.0" y="110.2" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="700" fill="#111827">TRPO (2015)</text>
-<text x="109.0" y="127.8" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="400" fill="#111827"></text>
-<text x="109.0" y="145.2" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="400" fill="#111827">二阶 Hessian + 共轭梯度</text>
-<text x="109.0" y="162.8" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="400" fill="#111827">严密 KL&lt;=delta 保证</text>
-<text x="109.0" y="180.2" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="400" fill="#111827">算力O(N^2)大模型不可用</text>
-<line x1="198" y1="142" x2="220" y2="142" stroke="#374151" stroke-width="1.8" marker-end="url(#arr)"/>
-<rect x="220" y="55" width="178" height="175" rx="8" fill="#eef4ff" stroke="#2563eb" stroke-width="1.6"/>
-<text x="309.0" y="110.2" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="700" fill="#111827">PPO-Clip (2017)</text>
-<text x="309.0" y="127.8" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="400" fill="#111827"></text>
-<text x="309.0" y="145.2" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="400" fill="#111827">一阶近似 Clip r_t</text>
-<text x="309.0" y="162.8" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="400" fill="#111827">工程极简、免二阶导</text>
-<text x="309.0" y="180.2" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="400" fill="#111827">痛点：比率不能控真实 KL</text>
-<line x1="398" y1="142" x2="420" y2="142" stroke="#374151" stroke-width="1.8" marker-end="url(#arr)"/>
-<rect x="420" y="55" width="178" height="175" rx="8" fill="#ecfdf5" stroke="#16a34a" stroke-width="1.6"/>
-<text x="509.0" y="110.2" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="700" fill="#111827">DPPO (2025)</text>
-<text x="509.0" y="127.8" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="400" fill="#111827"></text>
-<text x="509.0" y="145.2" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="400" fill="#111827">直控高效散度 TV/Bin-KL</text>
-<text x="509.0" y="162.8" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="400" fill="#111827">精准防低概率分布爆冲</text>
-<text x="509.0" y="180.2" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="400" fill="#111827">摆脱间接比率陷阱</text>
-<line x1="598" y1="142" x2="620" y2="142" stroke="#374151" stroke-width="1.8" marker-end="url(#arr)"/>
-<rect x="620" y="55" width="178" height="175" rx="8" fill="#fff7ed" stroke="#ea580c" stroke-width="1.6"/>
-<text x="709.0" y="110.2" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="700" fill="#111827">AReaL (2025)</text>
-<text x="709.0" y="127.8" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="400" fill="#111827"></text>
-<text x="709.0" y="145.2" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="400" fill="#111827">Decoupled PPO 锚点解耦</text>
-<text x="709.0" y="162.8" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="400" fill="#111827">pi_prox 与 pi_behav 分离</text>
-<text x="709.0" y="180.2" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="400" fill="#111827">全异步 Staleness 稳定化</text>
+<title>DPPO Binary-KL vs PPO Ratio Blindspot</title>
+<rect width="820" height="235" fill="#ffffff" rx="6"/>
+<text x="410" y="24" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="13" font-weight="700" fill="#111827">DPPO 揭穿 PPO 比率盲区：稀词翻 100 倍其实零威胁，高概率大跌 19% 反倒溜过 Clip!</text>
+<rect x="25" y="54" width="370" height="145" rx="8" fill="#ecfdf5" stroke="#16a34a" stroke-width="1.6"/>
+<text x="210.0" y="103.0" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="700" fill="#111827">反例 1：冷门词 1e-5 -&gt; 1e-3 (倍率 r=100.0x!)</text>
+<text x="210.0" y="120.5" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="400" fill="#111827">PPO [0.8, 1.2] 惊慌失措直接一刀拦死!</text>
+<text x="210.0" y="138.0" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="400" fill="#111827">而 DPPO Binary-KL = 0.00094 (&lt; 阈值 0.015)</text>
+<text x="210.0" y="155.5" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="400" fill="#111827">=&gt; 真实分布只差千分之一，理应放行探索!</text>
+<rect x="425" y="54" width="370" height="145" rx="8" fill="#fef2f2" stroke="#dc2626" stroke-width="1.6"/>
+<text x="610.0" y="103.0" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="700" fill="#111827">反例 2：核心主词 0.99 -&gt; 0.80 (倍率 r=0.808x)</text>
+<text x="610.0" y="120.5" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="400" fill="#111827">恰好落在 PPO [0.8, 1.2] 内悄然溜过!</text>
+<text x="610.0" y="138.0" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="400" fill="#111827">而 DPPO Binary-KL = 0.181 (&gt; 阈值 0.015)</text>
+<text x="610.0" y="155.5" text-anchor="middle" font-family='"Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif' font-size="11.5" font-weight="400" fill="#111827">=&gt; 分布塌陷 19%，DPPO 精准拦截防崩盘!</text>
 </svg>
